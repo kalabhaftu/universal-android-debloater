@@ -56,12 +56,11 @@ fn app_backup_root(phone: &Phone) -> PathBuf {
 }
 
 fn adb(phone: &Phone, args: &[&str]) -> Result<String, String> {
-    let mut command = Command::new("adb");
+    let mut command = Command::new(crate::core::sync::adb_program());
     command.arg("-s").arg(&phone.adb_id).args(args);
     #[cfg(target_os = "windows")]
     command.creation_flags(0x08000000);
-    let output = command
-        .output()
+    let output = crate::core::process::output(&mut command)
         .map_err(|e| format!("Could not run adb: {e}"))?;
     if !output.status.success() {
         let message = String::from_utf8_lossy(&output.stderr).trim().to_string();
@@ -175,7 +174,7 @@ pub async fn backup_installed_apks(phone: Phone, user_id: u16) -> Result<String,
                 format!("split-{index}.apk")
             };
             let local_path = package_dir.join(&file_name);
-            let mut pull = Command::new("adb");
+            let mut pull = Command::new(crate::core::sync::adb_program());
             pull.arg("-s")
                 .arg(&phone.adb_id)
                 .arg("pull")
@@ -183,7 +182,7 @@ pub async fn backup_installed_apks(phone: Phone, user_id: u16) -> Result<String,
                 .arg(&local_path);
             #[cfg(target_os = "windows")]
             pull.creation_flags(0x08000000);
-            match pull.output() {
+            match crate::core::process::output(&mut pull) {
                 Ok(output) if output.status.success() => {
                     // Store portable relative paths so a backup can move between OSes.
                     local_apks.push(format!("{package}/{file_name}"));
@@ -239,7 +238,7 @@ pub async fn backup_installed_apks(phone: Phone, user_id: u16) -> Result<String,
 /// separate restoreable set; labels, versions, and split names remain readable.
 pub async fn backup_selected_apks(
     phone: Phone,
-    _user_id: u16,
+    user_id: u16,
     selected: Vec<AppBackupRequest>,
     destination: PathBuf,
 ) -> Result<String, String> {
@@ -262,7 +261,20 @@ pub async fn backup_selected_apks(
     let mut entries = Vec::new();
     let mut skipped = Vec::new();
     for app in selected {
-        let remote_paths = match adb(&phone, &["shell", "pm", "path", &app.package]) {
+        if crate::core::process::is_cancelled() {
+            break;
+        }
+        let remote_paths = match adb(
+            &phone,
+            &[
+                "shell",
+                "pm",
+                "path",
+                "--user",
+                &user_id.to_string(),
+                &app.package,
+            ],
+        ) {
             Ok(paths) => paths
                 .lines()
                 .filter_map(|line| line.strip_prefix("package:"))
@@ -315,7 +327,7 @@ pub async fn backup_selected_apks(
                 }
             }
 
-            let mut pull = Command::new("adb");
+            let mut pull = Command::new(crate::core::sync::adb_program());
             pull.arg("-s")
                 .arg(&phone.adb_id)
                 .arg("pull")
@@ -323,8 +335,7 @@ pub async fn backup_selected_apks(
                 .arg(&local_path);
             #[cfg(target_os = "windows")]
             pull.creation_flags(0x08000000);
-            if !pull
-                .output()
+            if !crate::core::process::output(&mut pull)
                 .map(|output| output.status.success())
                 .unwrap_or(false)
             {
@@ -371,7 +382,9 @@ pub async fn backup_selected_apks(
     fs::write(backup_dir.join("manifest.json"), manifest_bytes)
         .map_err(|error| format!("Could not save APK export manifest: {error}"))?;
 
-    let skipped_message = if skipped.is_empty() {
+    let skipped_message = if crate::core::process::is_cancelled() {
+        "; cancelled, completed APK sets were kept".into()
+    } else if skipped.is_empty() {
         String::new()
     } else {
         format!("; {} skipped", skipped.len())
@@ -501,7 +514,7 @@ fn restore_from_backup_dir(
             failed.push(entry.package);
             continue;
         }
-        let mut command = Command::new("adb");
+        let mut command = Command::new(crate::core::sync::adb_program());
         command.arg("-s").arg(&phone.adb_id);
         if paths.len() > 1 {
             command.arg("install-multiple");
@@ -514,7 +527,7 @@ fn restore_from_backup_dir(
         }
         #[cfg(target_os = "windows")]
         command.creation_flags(0x08000000);
-        match command.output() {
+        match crate::core::process::output(&mut command) {
             Ok(output) if output.status.success() => {
                 if user_id != 0 && !install_existing(&phone, user_id, &entry.package) {
                     failed.push(entry.package);

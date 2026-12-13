@@ -6,7 +6,7 @@ on:
       - "Cargo.lock"
       - "Cargo.toml"
       - "**.json"
-      - "**/*.slint"
+      - "desktop/**"
       - "build.rs"
       - "resources/assets/**"
   pull_request:
@@ -15,7 +15,7 @@ on:
       - "Cargo.lock"
       - "Cargo.toml"
       - "**.json"
-      - "**/*.slint"
+      - "desktop/**"
       - "build.rs"
       - "resources/assets/**"
 
@@ -37,11 +37,11 @@ jobs:
             lint: fmt
         include:
           - lint: check
-            args: " --all-features"
+            args: " --release --all-features"
           - lint: test
-            args: ""
+            args: " --release"
           - lint: clippy
-            args: " --all --all-features -- -D warnings"
+            args: " --release --all --all-features -- -D warnings"
           - lint: fmt
             args: " --all -- --check"
     steps:
@@ -56,6 +56,9 @@ jobs:
             target
           key: ${{ runner.os }}-${{ matrix.lint }}-${{ hashFiles('**/Cargo.lock') }}
           restore-keys: ${{ runner.OS }}-${{ matrix.lint }}-
+      - name: Install Linux webview dependencies
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libxdo-dev
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: clippy,rustfmt

@@ -1,5 +1,8 @@
 fn main() {
-    // Keep standard Slint controls dark and consistent on Windows, macOS, and Linux.
-    std::env::set_var("SLINT_STYLE", "fluent");
-    slint_build::compile("ui/main.slint").expect("failed to compile Slint UI");
+    println!("cargo:rerun-if-changed=icons/icon.ico");
+    println!("cargo:rerun-if-changed=desktop/icon.png");
+    let attributes = tauri_build::Attributes::new().windows_attributes(
+        tauri_build::WindowsAttributes::new().window_icon_path("icons/icon.ico"),
+    );
+    tauri_build::try_build(attributes).expect("configure desktop build");
 }

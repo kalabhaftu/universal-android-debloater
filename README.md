@@ -3,11 +3,11 @@
 **DISCLAIMER**: Use at your own risk. I am not responsible for anything that
 could happen to your phone.
 
-<img src="/resources/screenshots/v0.5.0.png" width="850" alt="uad_screenshot">
+<img src="/resources/screenshots/v0.6.0.png" width="850" alt="Universal Android Debloater 0.6.0">
 
 ## About this fork
 
-This public fork is maintained at [kalabhaftu/universal-android-debloater](https://github.com/kalabhaftu/universal-android-debloater). It is based on the original [0x192 Universal Android Debloater](https://github.com/0x192/universal-android-debloater); the original project, maintainers, package lists, and GPL-3.0 license are credited and retained. This fork adds a Slint interface and app-manager features inspired by [ADBAppManager](https://github.com/kalabhaftu/ADBAppManager).
+This public fork is maintained at [kalabhaftu/universal-android-debloater](https://github.com/kalabhaftu/universal-android-debloater). It is based on the original [0x192 Universal Android Debloater](https://github.com/0x192/universal-android-debloater); the original project, maintainers, package lists, and GPL-3.0 license are credited and retained. This fork adds a Tauri desktop interface and app-manager features inspired by [ADBAppManager](https://github.com/kalabhaftu/ADBAppManager).
 
 **This software is still in an early stage of development. Check out the issues, and feel free to contribute!**
 
@@ -39,7 +39,7 @@ That's the main point, right?
 - [x] Bulk install of APK files and split APK bundles, with manifest inspection
 - [x] APK backup and restore, including split APKs (private app data is not included)
 - [x] ADB console, device diagnostics, and wireless pairing/connection
-- [x] Monochrome AMOLED interface, using Slint's software renderer
+- [x] Monochrome desktop interface with a Windows 11 Mica backdrop
 
 ## Building from source
 
@@ -54,10 +54,10 @@ Build the same Windows release configuration used by CI:
 cargo build --release --no-default-features --features self-update
 ```
 
-The executable is created at `target/release/uad_gui.exe`. The Slint window uses
-its software renderer to avoid GPU-driver artifacts. Runtime device management
+The Windows executable is created at `target/release/uad_gui.exe`. Tauri uses the system webview. On Debian or Ubuntu, install `libwebkit2gtk-4.1-dev`, `libayatana-appindicator3-dev`, `librsvg2-dev`, and `libxdo-dev` before building. Runtime device management
 still requires `adb` to be available on `PATH`.
 
+To restore an APK backup, open **Install & restore**, choose **Open backup or APK folder**, and select the backup root. Each base APK and its splits appear as one install candidate. In **Applications**, use the table header checkbox or individual checkboxes and choose **Back up APKs**. APK backups contain installation files and exclude private app data.
 NB : System apps cannot truly be uninstalled without root (see the [FAQ](https://github.com/0x192/universal-android-debloater/wiki/FAQ))
 
 ## Universal Debloat Lists
@@ -200,4 +200,4 @@ That means I need you! I'm sure you want to make this project better anyway.
 
 - The maintainers and contributors of the original [0x192 Universal Android Debloater](https://github.com/0x192/universal-android-debloater), whose code, package data, and GPL-3.0 license this fork builds on.
 - [ADBAppManager](https://github.com/kalabhaftu/ADBAppManager) for the app-manager feature set and the bundled DEX helper. Its MIT notice is included at `resources/assets/NOTICE_APP_MANAGER_DEX.txt`.
-- The [Slint](https://slint.dev/) project for the cross-platform UI toolkit.
+- The [Tauri](https://tauri.app/) project for the desktop toolkit.

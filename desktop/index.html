@@ -1,0 +1,111 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Universal Android Debloater</title>
+<link rel="stylesheet" href="style.css">
+<script type="module" src="app.js"></script>
+</head>
+<body>
+<div class="shell">
+  <header class="devicebar">
+    <div class="brand"><img src="icon.png" alt=""><span>Debloater</span></div>
+    <div class="device-controls">
+      <label class="sr-only" for="devices">Android device</label><select id="devices"><button><selectedcontent></selectedcontent></button><option>No device connected</option></select>
+      <label class="sr-only" for="users">Android user</label><select id="users"><option>User 0</option></select>
+      <button id="refresh" title="Refresh connected devices">Refresh</button>
+    </div>
+  </header>
+  <aside class="navigation" id="navigation" aria-label="Navigation">
+    <button id="collapse" aria-controls="nav" aria-label="Collapse navigation" title="Toggle navigation"></button>
+    <nav id="nav"></nav>
+  </aside>
+  <main>
+    <h1 id="heading" class="sr-only">Applications</h1>
+    <div class="workspace">
+      <section id="apps" class="page">
+        <div class="toolbar commandbar">
+          <label class="search"><span aria-hidden="true">⌕</span><input id="search" type="search" placeholder="Search apps or package IDs" aria-label="Search apps or package IDs"></label>
+          <button id="filters-toggle" aria-expanded="false" aria-controls="filters">Filters</button>
+          <button id="backup">Back up APKs</button>
+          <button id="stage">Stage action</button>
+          <button class="primary" id="review">Review</button>
+        </div>
+        <div class="toolbar" id="filters" hidden></div>
+        <div class="table-scroll" tabindex="0" role="region" aria-label="Applications">
+          <table>
+            <thead><tr><th class="check"><input id="select-all" type="checkbox" aria-label="Select or clear all matching apps"></th><th id="app-sort" aria-sort="ascending"><button id="sort-name">Application <span aria-hidden="true">↑</span></button></th><th class="state-col">State</th><th class="risk-col">Safety</th><th class="open-col"><span class="sr-only">Details</span></th></tr></thead>
+            <tbody id="app-rows"></tbody>
+          </table>
+          <p class="empty" id="app-empty"></p>
+        </div>
+
+      </section>
+      <section id="install" class="page" hidden>
+        <div class="toolbar">
+          <button class="primary" id="apk-files">Choose APKs</button>
+          <button id="apk-folder">Open backup or APK folder</button>
+        </div>
+        <div class="table-scroll" tabindex="0" role="region" aria-label="APK install queue">
+          <table><thead><tr><th class="check"><input id="apk-all" type="checkbox" aria-label="Select or clear all APK candidates"></th><th>Application</th><th>Version</th><th>APK files</th></tr></thead><tbody id="apk-rows"></tbody></table>
+          <p class="empty" id="apk-empty">Choose APK files or a folder containing an APK backup.</p>
+        </div>
+        <footer class="selection">
+          <div class="options"><label><input type="checkbox" id="grant"> Grant permissions</label><label><input type="checkbox" id="skip" checked> Skip same version</label></div>
+          <button class="primary" id="install-selected">Install selected</button>
+        </footer>
+      </section>
+      <section id="console" class="page" hidden>
+        <div class="toolbar"><button id="diagnostics">Diagnostics</button><button id="logcat" aria-pressed="false">Start logcat</button><button id="clear-log">Clear output</button></div>
+        <pre id="output" tabindex="0" aria-label="Console output"></pre>
+        <form id="terminal" class="toolbar"><label class="sr-only" for="command">ADB shell command</label><input id="command" placeholder="ADB shell command" required><button class="primary">Run</button></form>
+      </section>
+      <section id="wireless" class="page form-page" hidden>
+        <form id="wireless-form">
+          <label>Address and port<input id="address" placeholder="192.168.1.10:37117" required></label>
+          <label>Pairing code<input id="pair-code" inputmode="numeric" maxlength="6" placeholder="Six digits from Android"></label>
+          <p class="hint">Android shows separate ports for pairing and connecting.</p>
+          <div class="button-group"><button value="pair">Pair</button><button value="connect" class="primary">Connect</button><button value="disconnect">Disconnect</button></div>
+        </form>
+      </section>
+      <section id="settings" class="page form-page" hidden>
+        <section>
+          <h2>Appearance</h2>
+          <label class="setting-row"><span>Window theme</span><select id="theme"><option value="system">Follow system</option><option value="dark">Dark</option><option value="light">Light</option></select></label>
+        </section>
+        <section>
+          <h2>Package actions</h2>
+          <label class="setting-row"><span>Allow changes to packages classified Unsafe</span><input id="expert" type="checkbox"></label>
+          <label class="setting-row"><span>Apply staged actions to every supported Android user</span><input id="all-users" type="checkbox"></label>
+        </section>
+        <section>
+          <h2>Export and restore</h2>
+          <div class="setting-row"><span>Installed app inventory</span><button id="export">Export CSV</button></div>
+          <div class="setting-row"><span>Debloat action plan</span><div class="button-group"><button id="import-plan">Open file</button><button id="import-url">Import from URL</button><button id="export-plan">Export plan</button></div></div>
+          <div class="setting-row"><span>Package states</span><div class="button-group"><button id="backup-state">Save states</button><button id="restore-state">Restore states</button></div></div>
+        </section>
+        <section>
+          <h2>Device</h2><div class="setting-row"><span>ADB executable <small class="setting-path" id="adb-path">Automatic</small></span><div class="button-group"><button id="choose-adb">Choose ADB</button><button id="auto-adb">Use PATH</button></div></div>
+          <div class="setting-row"><span>Device connection</span><div class="button-group"><button id="restart">Restart ADB</button><button id="reboot">Reboot device</button></div></div>
+        </section>
+        <section>
+          <h2>About</h2>
+          <p>Universal Android Debloater 0.6.0. Based on the original project by 0x192.</p>
+        </section>
+      </section>
+      <aside id="details" class="details" aria-label="App details" hidden></aside>
+    </div>
+    <div id="error-banner" role="alert" hidden><span id="error-message"></span><button id="dismiss-error" aria-label="Dismiss error">Dismiss</button></div><div class="statusline"><button id="cancel-operation" hidden>Cancel operation</button><span id="status" role="status">Looking for Android devices…</span><span id="counts" aria-live="polite"></span></div>
+  </main>
+</div>
+<dialog id="dialog"><form method="dialog"><div id="dialog-content"></div><footer class="button-group"><button value="cancel">Cancel</button><button class="primary" id="dialog-ok" value="ok">Continue</button></footer></form></dialog>
+<dialog id="close-dialog" aria-labelledby="close-heading">
+<form method="dialog">
+<h2 id="close-heading">An operation is running</h2>
+<p>Closing will stop the current ADB command and skip the rest of the queue. Changes Android already committed will remain.</p>
+<footer class="button-group"><button value="keep" autofocus>Keep open</button><button class="primary" value="stop">Cancel and close</button></footer>
+</form>
+</dialog>
+</body>
+</html>

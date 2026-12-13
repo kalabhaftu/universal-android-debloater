@@ -2,11 +2,9 @@ use crate::core::package::PackageRow;
 use crate::core::uad_lists::PackageState;
 use crate::CACHE_DIR;
 use regex::Regex;
-use retry::{delay::Fixed, retry, OperationResult};
 use serde::{Deserialize, Serialize};
 use static_init::dynamic;
 use std::collections::{HashMap, HashSet};
-use std::env;
 use std::fs;
 use std::path::PathBuf;
 use std::process::Command;
@@ -14,9 +12,6 @@ use std::time::{Duration, SystemTime};
 
 #[cfg(target_os = "windows")]
 use std::os::windows::process::CommandExt;
-
-#[dynamic]
-static RE: Regex = Regex::new(r"\n(\S+)\s+device").unwrap();
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Phone {
@@ -56,6 +51,9 @@ impl std::fmt::Display for User {
     }
 }
 
+pub fn adb_program() -> std::ffi::OsString {
+    std::env::var_os("UAD_ADB_EXECUTABLE").unwrap_or_else(|| "adb".into())
+}
 pub fn adb_shell_command(shell: bool, args: &str) -> Result<String, String> {
     let adb_command = if shell {
         vec!["shell", args]
@@ -63,13 +61,13 @@ pub fn adb_shell_command(shell: bool, args: &str) -> Result<String, String> {
         vec![args]
     };
 
-    let mut command = Command::new("adb");
+    let mut command = Command::new(crate::core::sync::adb_program());
     command.args(adb_command);
 
     #[cfg(target_os = "windows")]
-    let command = command.creation_flags(0x08000000); // do not open a cmd window
+    command.creation_flags(0x08000000); // do not open a cmd window
 
-    match command.output() {
+    match crate::core::process::output(&mut command) {
         Err(e) => {
             error!("ADB: {}", e);
             Err("ADB was not found".to_string())
@@ -107,12 +105,10 @@ pub struct AppMetadata {
 /// Reads localized app labels and exports launcher icons with Android's PackageManager.
 /// The helper is a small DEX shipped with UAD; extraction is best-effort so devices that
 /// restrict app_process still load the package list with package IDs as the fallback.
-pub fn fetch_app_metadata() -> HashMap<String, AppMetadata> {
+pub fn fetch_app_metadata(serial: &str, program: &std::ffi::OsStr) -> HashMap<String, AppMetadata> {
     const HELPER: &[u8] = include_bytes!("../../resources/assets/app_manager_helper.dex");
     const HELPER_REMOTE: &str = "/data/local/tmp/app_manager";
 
-    let helper_local = CACHE_DIR.join("app_manager_helper.dex");
-    let serial = env::var("ANDROID_SERIAL").unwrap_or_else(|_| "default".to_string());
     let safe_serial: String = serial
         .chars()
         .map(|character| {
@@ -124,30 +120,41 @@ pub fn fetch_app_metadata() -> HashMap<String, AppMetadata> {
         })
         .collect();
     let icon_dir = CACHE_DIR.join("icons").join(safe_serial);
+    let helper_local = icon_dir.join("app_manager_helper.dex");
     if fs::create_dir_all(&icon_dir).is_err() || fs::write(&helper_local, HELPER).is_err() {
         return HashMap::new();
     }
 
-    let mut push = Command::new("adb");
-    push.arg("push").arg(&helper_local).arg(HELPER_REMOTE);
+    let mut push = Command::new(program);
+    push.args(["-s", serial])
+        .arg("push")
+        .arg(&helper_local)
+        .arg(HELPER_REMOTE);
     #[cfg(target_os = "windows")]
-    let push = push.creation_flags(0x08000000);
-    if !push
-        .output()
+    push.creation_flags(0x08000000);
+    if !crate::core::process::output_timeout(&mut push, Duration::from_secs(10))
         .map(|output| output.status.success())
         .unwrap_or(false)
     {
         return HashMap::new();
     }
 
-    let output = adb_shell_command(
-        true,
+    let remote = |arguments: &[&str]| {
+        let mut command = Command::new(program);
+        command.args(["-s", serial]).args(arguments);
+        #[cfg(target_os = "windows")]
+        command.creation_flags(0x08000000);
+        crate::core::process::output_timeout(&mut command, Duration::from_secs(45))
+            .ok()
+            .filter(|output| output.status.success())
+    };
+    let Some(output) = remote(&[
+        "shell",
         &format!("export CLASSPATH={HELPER_REMOTE}; app_process / Main"),
-    );
-    let Ok(output) = output else {
+    ]) else {
         return HashMap::new();
     };
-
+    let output = String::from_utf8_lossy(&output.stdout);
     let mut metadata = HashMap::new();
     for line in output
         .lines()
@@ -192,28 +199,20 @@ pub fn fetch_app_metadata() -> HashMap<String, AppMetadata> {
     // pulling are skipped until the package inventory changes or this cache is
     // a day old; cache per device because OEM icons can differ by firmware.
     if !inventory_matches || !cache_is_fresh {
-        let export = adb_shell_command(
-            true,
+        let export = remote(&[
+            "shell",
             &format!(
                 "export CLASSPATH={HELPER_REMOTE}; app_process / Main -icon /data/local/tmp/icons"
             ),
-        );
-        if export.is_ok() {
-            let mut pull = Command::new("adb");
-            pull.args(["pull", "/data/local/tmp/icons/."])
-                .arg(&icon_dir);
-            #[cfg(target_os = "windows")]
-            let pull = pull.creation_flags(0x08000000);
-            if pull
-                .output()
-                .map(|output| output.status.success())
-                .unwrap_or(false)
-            {
-                let _ = fs::write(&inventory_marker, inventory);
+        ]);
+        if export.is_some() {
+            if let Some(destination) = icon_dir.to_str() {
+                if remote(&["pull", "/data/local/tmp/icons/.", destination]).is_some() {
+                    let _ = fs::write(&inventory_marker, inventory);
+                }
             }
         }
     }
-
     for (package_name, app) in &mut metadata {
         let icon = icon_dir.join(format!("{package_name}.png"));
         if icon.is_file() {
@@ -438,7 +437,8 @@ pub fn get_phone_model() -> String {
 }
 
 pub fn get_android_sdk() -> u8 {
-    adb_shell_command(true, "getprop ro.build.version.sdk").map_or(0, |sdk| sdk.parse().unwrap())
+    adb_shell_command(true, "getprop ro.build.version.sdk")
+        .map_or(0, |sdk| sdk.parse().unwrap_or(0))
 }
 
 pub fn get_phone_brand() -> String {
@@ -473,32 +473,36 @@ pub fn get_user_list() -> Vec<User> {
 }
 
 // getprop ro.serialno
-pub async fn get_devices_list() -> Vec<Phone> {
-    retry(
-        Fixed::from_millis(500).take(120),
-        || match adb_shell_command(false, "devices") {
-            Ok(devices) => {
-                let mut device_list: Vec<Phone> = vec![];
-                if !RE.is_match(&devices) {
-                    return OperationResult::Retry(vec![]);
-                }
-                for device in RE.captures_iter(&devices) {
-                    env::set_var("ANDROID_SERIAL", &device[1]);
-                    device_list.push(Phone {
-                        model: get_phone_brand(),
-                        android_sdk: get_android_sdk(),
-                        user_list: get_user_list(),
-                        adb_id: device[1].to_string(),
-                    });
-                }
-                OperationResult::Ok(device_list)
+pub fn get_devices_list() -> Result<Vec<Phone>, String> {
+    let mut command = Command::new(adb_program());
+    command.args(["devices", "-l"]);
+    #[cfg(target_os = "windows")]
+    command.creation_flags(0x08000000);
+    let output = crate::core::process::output_timeout(&mut command, Duration::from_secs(6))
+        .map_err(|error| format!("ADB discovery failed: {error}"))?;
+    if !output.status.success() {
+        return Err(String::from_utf8_lossy(&output.stderr).trim().to_owned());
+    }
+    let devices = String::from_utf8_lossy(&output.stdout);
+    Ok(devices
+        .lines()
+        .filter_map(|line| {
+            let mut fields = line.split_whitespace();
+            let serial = fields.next()?;
+            if fields.next()? != "device" {
+                return None;
             }
-            Err(err) => {
-                error!("get_device_list() -> {}", err);
-                let test: Vec<Phone> = vec![];
-                OperationResult::Retry(test)
-            }
-        },
-    )
-    .unwrap_or_default()
+            let model = fields
+                .find_map(|field| field.strip_prefix("model:"))
+                .map(|model| model.replace('_', " "))
+                .filter(|model| !model.is_empty())
+                .unwrap_or_else(|| "Android device".into());
+            Some(Phone {
+                adb_id: serial.into(),
+                model,
+                android_sdk: 0,
+                user_list: Vec::new(),
+            })
+        })
+        .collect())
 }

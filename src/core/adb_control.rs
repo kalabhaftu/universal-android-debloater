@@ -186,7 +186,7 @@ impl Drop for LogcatStream {
 pub fn start_logcat_stream(phone: &Phone, capacity: usize) -> Result<LogcatStream, String> {
     validate_device_id(&phone.adb_id)?;
     let capacity = capacity.clamp(1, MAX_LOGCAT_CAPACITY);
-    let mut command = Command::new("adb");
+    let mut command = Command::new(crate::core::sync::adb_program());
     command
         .arg("-s")
         .arg(&phone.adb_id)
@@ -244,22 +244,21 @@ fn run_shell(phone: &Phone, command: &str) -> Result<String, String> {
 }
 
 fn run_adb_global(args: &[&str]) -> Result<String, String> {
-    let mut command = Command::new("adb");
+    let mut command = Command::new(crate::core::sync::adb_program());
     command.args(args);
     run_output(command)
 }
 
 fn run_adb_for(phone: &Phone, args: &[&str]) -> Result<String, String> {
     validate_device_id(&phone.adb_id)?;
-    let mut command = Command::new("adb");
+    let mut command = Command::new(crate::core::sync::adb_program());
     command.arg("-s").arg(&phone.adb_id).args(args);
     run_output(command)
 }
 
 fn run_output(mut command: Command) -> Result<String, String> {
     hide_console(&mut command);
-    let output = command
-        .output()
+    let output = crate::core::process::output(&mut command)
         .map_err(|error| format!("Could not run adb: {error}"))?;
     let stdout = String::from_utf8_lossy(&output.stdout).trim().to_string();
     let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();

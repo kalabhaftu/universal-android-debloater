@@ -3,10 +3,7 @@
 //! APK metadata is parsed locally from Android's binary manifest. This keeps the
 //! installer independent of `aapt`, Android Studio, and external API services.
 
-use rusty_axml::{
-    find_node_by_name, find_nodes_by_type, get_requested_permissions, parse_from_apk,
-};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::fs::{self, File};
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
@@ -19,7 +16,7 @@ use std::os::windows::process::CommandExt;
 const MAX_ICON_BYTES: u64 = 8 * 1024 * 1024;
 
 /// One app install candidate. Split APKs are stored together in `apk_paths`.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, serde::Serialize)]
 pub struct ApkPreview {
     pub primary_path: PathBuf,
     pub apk_paths: Vec<PathBuf>,
@@ -47,12 +44,10 @@ impl ApkPreview {
 }
 
 /// Options applied to each APK installation.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, serde::Deserialize)]
 pub struct InstallOptions {
     /// Ask Package Manager to grant runtime permissions declared by the app.
     pub grant_permissions: bool,
-    /// Allow installing an APK whose version is older than the installed one.
-    pub allow_downgrade: bool,
     /// Skip installation when the same or a newer version is already installed.
     pub skip_if_installed_same_or_newer: bool,
 }
@@ -61,7 +56,6 @@ impl Default for InstallOptions {
     fn default() -> Self {
         Self {
             grant_permissions: false,
-            allow_downgrade: false,
             skip_if_installed_same_or_newer: true,
         }
     }
@@ -97,8 +91,11 @@ pub fn scan_apk_paths(paths: &[PathBuf]) -> Result<Vec<ApkPreview>, String> {
         return Err("No APK files were found in the selected paths.".to_string());
     }
 
-    let mut groups: BTreeMap<String, Vec<ScannedApk>> = BTreeMap::new();
+    let mut scanned = Vec::new();
     for path in files {
+        if crate::core::process::is_cancelled() {
+            return Err("APK scan cancelled.".into());
+        }
         let metadata = fs::metadata(&path)
             .map_err(|error| format!("Could not inspect {}: {error}", path.display()))?;
         if !metadata.is_file() {
@@ -108,16 +105,48 @@ pub fn scan_apk_paths(paths: &[PathBuf]) -> Result<Vec<ApkPreview>, String> {
             warn!("Could not parse APK manifest {}: {error}", path.display());
             fallback_manifest(&path)
         });
-        let key = group_key(&path, &manifest);
-        groups.entry(key).or_default().push(ScannedApk {
+
+        scanned.push(ScannedApk {
             path,
             manifest,
             size_bytes: metadata.len(),
         });
     }
 
+    let split_sets = scanned
+        .iter()
+        .filter(|apk| apk.manifest.is_split && !apk.manifest.package_id.is_empty())
+        .map(|apk| {
+            (
+                apk.path.parent().map(Path::to_path_buf),
+                apk.manifest.package_id.clone(),
+                apk.manifest.version_code.clone(),
+            )
+        })
+        .collect::<std::collections::HashSet<_>>();
+    let mut groups: BTreeMap<String, Vec<ScannedApk>> = BTreeMap::new();
+    for apk in scanned {
+        let key = if split_sets.contains(&(
+            apk.path.parent().map(Path::to_path_buf),
+            apk.manifest.package_id.clone(),
+            apk.manifest.version_code.clone(),
+        )) {
+            format!(
+                "split:{:?}:{}:{}",
+                apk.path.parent(),
+                apk.manifest.package_id,
+                apk.manifest.version_code
+            )
+        } else {
+            group_key(&apk.path, &apk.manifest)
+        };
+        groups.entry(key).or_default().push(apk);
+    }
     let mut previews = Vec::with_capacity(groups.len());
     for (_, mut group) in groups {
+        if crate::core::process::is_cancelled() {
+            return Err("APK scan cancelled.".into());
+        }
         group.sort_by(|a, b| a.path.cmp(&b.path));
         let primary_index = group
             .iter()
@@ -146,7 +175,14 @@ pub fn scan_apk_paths(paths: &[PathBuf]) -> Result<Vec<ApkPreview>, String> {
             primary.manifest.label.clone()
         };
         let total_size = group.iter().map(|apk| apk.size_bytes).sum();
-        let apk_paths = group.iter().map(|apk| apk.path.clone()).collect::<Vec<_>>();
+        let mut apk_paths = vec![primary.path.clone()];
+        apk_paths.extend(
+            group
+                .iter()
+                .enumerate()
+                .filter(|(index, _)| *index != primary_index)
+                .map(|(_, apk)| apk.path.clone()),
+        );
         let icon_path = extract_preview_icon(&primary.path, &package_id)
             .ok()
             .flatten();
@@ -182,20 +218,12 @@ pub fn scan_apk_paths(paths: &[PathBuf]) -> Result<Vec<ApkPreview>, String> {
 }
 
 /// Install one APK or one complete split APK set using argument-safe ADB calls.
-pub fn install_apk_preview(
-    serial: &str,
-    preview: &ApkPreview,
-    user_id: u16,
-) -> Result<String, String> {
-    install_apk_preview_with_options(serial, preview, user_id, InstallOptions::default())
-}
-
-/// Install one APK set with explicit permission, downgrade, and version-skip options.
 pub fn install_apk_preview_with_options(
     serial: &str,
     preview: &ApkPreview,
     user_id: u16,
     options: InstallOptions,
+    versions: &mut HashMap<String, u64>,
 ) -> Result<String, String> {
     validate_serial(serial)?;
     if preview.apk_paths.is_empty() {
@@ -208,182 +236,252 @@ pub fn install_apk_preview_with_options(
         ));
     }
 
-    if options.skip_if_installed_same_or_newer {
-        if let (Some(target), Some(installed)) = (
-            parse_version_code(&preview.version_code),
-            installed_version_code(serial, &preview.package_id)?,
-        ) {
-            let should_skip =
-                installed >= target && !(options.allow_downgrade && installed > target);
-            if should_skip {
-                return Ok(format!(
-                    "Skipped {} ({}): installed version {installed} is the same or newer than {target}",
-                    preview.label, preview.package_id
-                ));
-            }
+    let base = inspect_manifest(&preview.primary_path)?;
+    if base.is_split {
+        return Err(format!("{} is missing its base APK", preview.label));
+    }
+    for path in preview
+        .apk_paths
+        .iter()
+        .filter(|path| **path != preview.primary_path)
+    {
+        let split = inspect_manifest(path)?;
+        if !split.is_split
+            || split.package_id != base.package_id
+            || (!split.version_code.is_empty()
+                && !base.version_code.is_empty()
+                && split.version_code != base.version_code)
+        {
+            return Err(format!("Mismatched split APK: {}", path.display()));
         }
     }
-
+    let target =
+        parse_version_code(&base.version_code).ok_or("The APK version code is missing.")?;
+    let installed = versions.get(&base.package_id).copied();
+    if let Some(installed) = installed {
+        if installed > target || (installed == target && options.skip_if_installed_same_or_newer) {
+            return Ok(format!(
+                "Skipped {} (installed version {}, backup version {})",
+                preview.label, installed, target
+            ));
+        }
+    }
     let mut command = adb_command(serial);
     if preview.is_split_bundle() {
         command.arg("install-multiple");
     } else {
         command.arg("install");
     }
-    command.arg("-r");
+    command.arg("-r").arg("--user").arg(user_id.to_string());
     if options.grant_permissions {
         command.arg("-g");
     }
-    if options.allow_downgrade {
-        command.arg("-d");
-    }
     command.args(&preview.apk_paths);
-    let output = command
-        .output()
+    let output = crate::core::process::output(&mut command)
         .map_err(|error| format!("Could not run adb install: {error}"))?;
     check_output(output, "install")?;
+    versions.insert(base.package_id, target);
 
-    // `adb install --user` is not accepted consistently across platform-tools.
-    // Install the package once, then enable it for a secondary user explicitly.
-    if user_id != 0 && is_valid_package_name(&preview.package_id) {
-        let action = format!(
-            "cmd package install-existing --user {user_id} {}",
-            preview.package_id
-        );
-        let output = adb_command(serial)
-            .args(["shell", action.as_str()])
-            .output()
-            .map_err(|error| format!("Could not enable app for user {user_id}: {error}"))?;
-        check_output(output, "enable for user")?;
-    }
-
-    Ok(format!(
-        "Installed {} ({})",
-        preview.label, preview.package_id
-    ))
+    Ok(match installed {
+        Some(previous) if target > previous => {
+            format!("Updated {} from {} to {}", preview.label, previous, target)
+        }
+        Some(_) => format!("Reinstalled {} at version {}", preview.label, target),
+        None => format!("Installed {} at version {}", preview.label, target),
+    })
 }
 
-/// Install every selected candidate in order and return a result per app.
-pub fn install_selected_apks(
-    serial: &str,
-    previews: &[ApkPreview],
-    user_id: u16,
-) -> Vec<Result<String, String>> {
-    install_selected_apks_with_options(serial, previews, user_id, InstallOptions::default())
-}
-
-/// Install selected APK candidates with the same options applied to each candidate.
-pub fn install_selected_apks_with_options(
-    serial: &str,
-    previews: &[ApkPreview],
-    user_id: u16,
-    options: InstallOptions,
-) -> Vec<Result<String, String>> {
-    previews
-        .iter()
-        .filter(|preview| preview.selected)
-        .map(|preview| install_apk_preview_with_options(serial, preview, user_id, options))
-        .collect()
-}
-
-fn installed_version_code(serial: &str, package_id: &str) -> Result<Option<u64>, String> {
-    if !is_valid_package_name(package_id) {
-        return Ok(None);
-    }
-    let output = adb_command(serial)
-        .args(["shell", "dumpsys", "package", package_id])
-        .output()
-        .map_err(|error| format!("Could not query installed package version: {error}"))?;
-    if !output.status.success() {
-        // Version inspection is best-effort. Let Package Manager report the
-        // definitive install error if dumpsys is unavailable on this device.
-        return Ok(None);
-    }
-    let text = String::from_utf8_lossy(&output.stdout);
-    Ok(parse_dumpsys_version_code(&text))
-}
-
-fn parse_dumpsys_version_code(text: &str) -> Option<u64> {
-    for key in ["longVersionCode=", "versionCode="] {
-        for tail in text.split(key).skip(1) {
-            let digits = tail
-                .trim_start()
-                .chars()
-                .take_while(char::is_ascii_digit)
-                .collect::<String>();
-            if let Ok(code) = digits.parse() {
-                return Some(code);
-            }
+/// Read all version codes in one ADB round trip for the Android user.
+pub fn installed_versions(serial: &str, user_id: u16) -> Result<HashMap<String, u64>, String> {
+    validate_serial(serial)?;
+    let mut command = adb_command(serial);
+    command.args([
+        "shell",
+        "pm",
+        "list",
+        "packages",
+        "--show-versioncode",
+        "--user",
+        &user_id.to_string(),
+    ]);
+    let output = crate::core::process::output(&mut command)
+        .map_err(|error| format!("Could not read installed app versions: {error}"))?;
+    let stdout = String::from_utf8_lossy(&output.stdout).into_owned();
+    check_output(output, "query installed app versions")?;
+    let mut versions = HashMap::new();
+    for line in stdout.lines() {
+        let Some((package, version)) = line
+            .trim()
+            .strip_prefix("package:")
+            .and_then(|line| line.split_once(" versionCode:"))
+        else {
+            continue;
+        };
+        let version = version
+            .split_whitespace()
+            .next()
+            .and_then(parse_version_code);
+        if let Some(version) = version {
+            versions.insert(package.trim().into(), version);
         }
     }
-    None
+    if versions.is_empty() && !stdout.trim().is_empty() {
+        return Err("Android did not return installed versions. Check platform-tools and the selected user.".into());
+    }
+    Ok(versions)
 }
-
 fn parse_version_code(value: &str) -> Option<u64> {
     value.trim().parse().ok()
 }
 
 fn inspect_manifest(path: &Path) -> Result<ApkManifest, String> {
-    let axml = parse_from_apk(path).map_err(|error| error.to_string())?;
-    let manifest = find_node_by_name(&axml, "manifest")
-        .or_else(|| find_nodes_by_type(&axml, "manifest").into_iter().next())
-        .ok_or_else(|| "AndroidManifest.xml has no manifest element".to_string())?;
-    let manifest = manifest.borrow();
-
-    let package_id = manifest.get_attr("package").unwrap_or_default().to_string();
-    let label = find_nodes_by_type(&axml, "application")
-        .first()
-        .and_then(|node| node.borrow().get_attr("android:label").map(str::to_owned))
-        .filter(|value| !value.starts_with('@'))
-        .unwrap_or_default()
-        .to_string();
-    let version_name = manifest
-        .get_attr("android:versionName")
-        .filter(|value| !value.starts_with('@'))
-        .unwrap_or_default()
-        .to_string();
-    let version_code = manifest
-        .get_attr("android:versionCode")
-        .unwrap_or_default()
-        .to_string();
-    let sdk_node = find_nodes_by_type(&axml, "uses-sdk").into_iter().next();
-    let min_sdk = sdk_node
-        .as_ref()
-        .and_then(|node| {
-            node.borrow()
-                .get_attr("android:minSdkVersion")
-                .map(str::to_owned)
-        })
-        .unwrap_or_default()
-        .to_string();
-    let target_sdk = sdk_node
-        .as_ref()
-        .and_then(|node| {
-            node.borrow()
-                .get_attr("android:targetSdkVersion")
-                .map(str::to_owned)
-        })
-        .unwrap_or_default()
-        .to_string();
-    let is_split = manifest
-        .get_attr("split")
-        .map(|value| !value.is_empty())
-        .unwrap_or(false);
-    drop(manifest);
-
-    let permissions = get_requested_permissions(&axml);
-    Ok(ApkManifest {
-        package_id,
-        label,
-        version_name,
-        version_code,
-        min_sdk,
-        target_sdk,
-        permissions,
-        is_split,
-    })
+    const MAX_MANIFEST: u64 = 4 * 1024 * 1024;
+    let file = File::open(path).map_err(|err| err.to_string())?;
+    let mut archive = ZipArchive::new(file).map_err(|err| err.to_string())?;
+    let manifest = archive
+        .by_name("AndroidManifest.xml")
+        .map_err(|err| err.to_string())?;
+    let mut bytes = Vec::new();
+    manifest
+        .take(MAX_MANIFEST + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|err| err.to_string())?;
+    if bytes.len() as u64 > MAX_MANIFEST {
+        return Err("AndroidManifest.xml is too large".into());
+    }
+    parse_manifest(&bytes)
+        .ok_or_else(|| format!("Could not read Android manifest in {}", path.display()))
 }
 
+fn word(data: &[u8], offset: usize) -> Option<u16> {
+    Some(u16::from_le_bytes(
+        data.get(offset..offset.checked_add(2)?)?.try_into().ok()?,
+    ))
+}
+
+fn dword(data: &[u8], offset: usize) -> Option<u32> {
+    Some(u32::from_le_bytes(
+        data.get(offset..offset.checked_add(4)?)?.try_into().ok()?,
+    ))
+}
+
+fn utf8_length(bytes: &[u8]) -> Option<(usize, &[u8])> {
+    let (&first, next) = bytes.split_first()?;
+    if first & 0x80 == 0 {
+        return Some((usize::from(first), next));
+    }
+    let (&second, rest) = next.split_first()?;
+    Some((((first & 0x7f) as usize) << 8 | second as usize, rest))
+}
+
+fn pool_string(pool: &[u8], index: u32) -> Option<String> {
+    if index >= dword(pool, 8)? {
+        return None;
+    }
+    let offsets = word(pool, 2)? as usize;
+    let position = offsets.checked_add((index as usize).checked_mul(4)?)?;
+    let start = (dword(pool, 20)? as usize).checked_add(dword(pool, position)? as usize)?;
+    let entry = pool.get(start..)?;
+    if dword(pool, 16)? & 0x100 != 0 {
+        let (_, encoded) = utf8_length(entry)?;
+        let (length, encoded) = utf8_length(encoded)?;
+        return Some(std::str::from_utf8(encoded.get(..length)?).ok()?.to_owned());
+    }
+    let first = word(entry, 0)? as usize;
+    let (length, offset): (usize, usize) = if first & 0x8000 != 0 {
+        (((first & 0x7fff) << 16) | word(entry, 2)? as usize, 4)
+    } else {
+        (first, 2)
+    };
+    let end = offset.checked_add(length.checked_mul(2)?)?;
+    let units = entry
+        .get(offset..end)?
+        .chunks_exact(2)
+        .map(|unit| u16::from_le_bytes([unit[0], unit[1]]))
+        .collect::<Vec<_>>();
+    String::from_utf16(&units).ok()
+}
+
+fn parse_manifest(data: &[u8]) -> Option<ApkManifest> {
+    if word(data, 0)? != 3 {
+        return None;
+    }
+    let size = dword(data, 4)? as usize;
+    let data = data.get(..size)?;
+    let mut offset = word(data, 2)? as usize;
+    if offset < 8 {
+        return None;
+    }
+    let mut pool = None;
+    let mut metadata = ApkManifest::default();
+    let (mut version, mut major) = (None, 0u64);
+
+    while offset < size {
+        let kind = word(data, offset)?;
+        let header = word(data, offset + 2)? as usize;
+        let length = dword(data, offset + 4)? as usize;
+        if header < 8 || length < header {
+            return None;
+        }
+        let end = offset.checked_add(length)?;
+        let chunk = data.get(offset..end)?;
+        offset = end;
+        if kind == 1 {
+            pool = Some(chunk);
+        } else if kind == 0x0102 {
+            let pool = pool?;
+            let tag = pool_string(pool, dword(chunk, header + 4)?)?;
+            if !matches!(
+                tag.as_str(),
+                "manifest"
+                    | "application"
+                    | "uses-sdk"
+                    | "uses-permission"
+                    | "uses-permission-sdk-23"
+            ) {
+                continue;
+            }
+            let start = header.checked_add(word(chunk, header + 8)? as usize)?;
+            let stride = word(chunk, header + 10)? as usize;
+            if stride < 20 {
+                return None;
+            }
+            let count = word(chunk, header + 12)? as usize;
+            for index in 0..count {
+                let start = start.checked_add(index.checked_mul(stride)?)?;
+                let attr = chunk.get(start..start.checked_add(20)?)?;
+                let name = pool_string(pool, dword(attr, 4)?)?;
+                let value_type = *attr.get(15)?;
+                let value_data = dword(attr, 16)?;
+                let value = pool_string(pool, dword(attr, 8)?)
+                    .or_else(|| match value_type {
+                        3 => pool_string(pool, value_data),
+                        0x10 | 0x11 => Some(value_data.to_string()),
+                        _ => None,
+                    })
+                    .unwrap_or_default();
+                match (tag.as_str(), name.as_str()) {
+                    ("manifest", "package") => metadata.package_id = value,
+                    ("manifest", "split") => metadata.is_split = !value.is_empty(),
+                    ("manifest", "versionName") => metadata.version_name = value,
+                    ("manifest", "versionCode") => version = value.parse::<u32>().ok(),
+                    ("manifest", "versionCodeMajor") => major = value.parse().unwrap_or(0),
+                    ("application", "label") => metadata.label = value,
+                    ("uses-sdk", "minSdkVersion") => metadata.min_sdk = value,
+                    ("uses-sdk", "targetSdkVersion") => metadata.target_sdk = value,
+                    ("uses-permission" | "uses-permission-sdk-23", "name") if !value.is_empty() => {
+                        metadata.permissions.push(value)
+                    }
+                    _ => {}
+                }
+            }
+        }
+    }
+    if let Some(version) = version {
+        metadata.version_code = ((major << 32) | u64::from(version)).to_string();
+    }
+    is_valid_package_name(&metadata.package_id).then_some(metadata)
+}
 fn fallback_manifest(path: &Path) -> ApkManifest {
     let package = package_fallback_from_path(path);
     ApkManifest {
@@ -451,10 +549,10 @@ fn group_key(path: &Path, manifest: &ApkManifest) -> String {
         );
     }
     if let Some(prefix) = lower.strip_suffix("_base.apk") {
-        return format!("named-bundle:{prefix}");
+        return format!("named-bundle:{:?}:{prefix}", path.parent());
     }
     if let Some((prefix, _)) = lower.split_once("_split_") {
-        return format!("named-bundle:{prefix}");
+        return format!("named-bundle:{:?}:{prefix}", path.parent());
     }
     if !manifest.package_id.is_empty() && manifest.is_split {
         return format!(
@@ -607,7 +705,7 @@ fn is_valid_package_name(package: &str) -> bool {
 }
 
 fn adb_command(serial: &str) -> Command {
-    let mut command = Command::new("adb");
+    let mut command = Command::new(crate::core::sync::adb_program());
     command.args(["-s", serial]);
     #[cfg(target_os = "windows")]
     command.creation_flags(0x08000000);

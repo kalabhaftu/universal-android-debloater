@@ -4,6 +4,7 @@ pub mod app_backup;
 pub mod app_export;
 pub mod config;
 pub mod package;
+pub mod process;
 pub mod save;
 pub mod sync;
 pub mod uad_lists;

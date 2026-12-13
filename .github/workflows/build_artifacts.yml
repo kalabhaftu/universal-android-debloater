@@ -26,9 +26,12 @@ jobs:
           - update_feature: no-self-update
             update_name: "-noseflupdate"
     steps:
-      - uses: actions/checkout@v3
+      - uses: actions/checkout@v4
+      - name: Install Linux webview dependencies
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libxdo-dev
       - uses: dtolnay/rust-toolchain@stable
-      - uses: actions/cache@v3
+      - uses: actions/cache@v4
         with:
           path: |
             ~/.cargo/bin/
@@ -45,7 +48,7 @@ jobs:
         run: mkdir -p bin
       - name: Renaming binaries [Windows]
         if: matrix.os == 'windows-latest'
-        run: mv target/release/uad_gui.exe bin/uad_gui-${{ matrix.build_target }}.exe
+        run: mv target/release/uad_gui.exe bin/uad_gui.exe
       - name: Renaming binaries [Others]
         if: matrix.os != 'windows-latest'
         run: mv target/release/uad_gui bin/uad_gui${{ matrix.update_name }}-${{ matrix.build_target }}
@@ -53,7 +56,9 @@ jobs:
         if: matrix.os != 'windows-latest'
         run: tar -czf bin/uad_gui${{ matrix.update_name }}-${{ matrix.build_target }}.tar.gz bin/uad_gui${{ matrix.update_name }}-${{ matrix.build_target }}
       - name: Upload artifacts
-        uses: actions/upload-artifact@v3
+        uses: actions/upload-artifact@v4
         with:
           name: uad_gui${{ matrix.update_name }}-${{ matrix.build_target }}
-          path: bin/uad_gui-*
+          path: |
+            bin/uad_gui-*
+            bin/uad_gui.exe

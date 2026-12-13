@@ -13,7 +13,7 @@ use std::path::PathBuf;
 use std::{fmt::Arguments, fs::OpenOptions};
 
 mod core;
-mod slint_ui;
+mod desktop;
 
 #[dynamic]
 static CONFIG_DIR: PathBuf = setup_uad_dir(dirs::config_dir());
@@ -21,10 +21,9 @@ static CONFIG_DIR: PathBuf = setup_uad_dir(dirs::config_dir());
 #[dynamic]
 static CACHE_DIR: PathBuf = setup_uad_dir(dirs::cache_dir());
 
-fn main() -> Result<(), slint::PlatformError> {
-    std::env::set_var("SLINT_BACKEND", "winit-software");
+fn main() {
     setup_logger().expect("setup logging");
-    slint_ui::run()
+    desktop::run();
 }
 
 pub fn setup_logger() -> Result<(), fern::InitError> {
