@@ -24,7 +24,7 @@ jobs:
           - update_feature: self-update
             update_name: "" # we don't want this in the binary filename
           - update_feature: no-self-update
-            update_name: "-noseflupdate"
+            update_name: "-no-self-update"
     steps:
       - uses: actions/checkout@v4
       - name: Install Linux webview dependencies
