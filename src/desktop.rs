@@ -805,6 +805,12 @@ async fn choose(kind: String) -> Result<Vec<PathBuf>, String> {
 fn system_accent() -> Option<String> {
     #[cfg(target_os = "windows")]
     {
+        use windows::UI::ViewManagement::{UIColorType, UISettings};
+        if let Ok(settings) = UISettings::new() {
+            if let Ok(color) = settings.GetColorValue(UIColorType::Accent) {
+                return Some(format!("#{:02x}{:02x}{:02x}", color.R, color.G, color.B));
+            }
+        }
         #[link(name = "dwmapi")]
         extern "system" {
             fn DwmGetColorizationColor(color: *mut u32, opaque: *mut i32) -> i32;

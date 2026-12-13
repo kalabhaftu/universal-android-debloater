@@ -129,8 +129,24 @@ updateNavigation();
 const theme = $("theme");
 theme.value = localStorage.getItem("theme") || "system";
 const colorPreference = matchMedia("(prefers-color-scheme: light)");
+let windowsAccent = null;
+function applySystemAccent() {
+  if (!windowsAccent) return;
+  const root = document.documentElement;
+  root.style.setProperty("--accent", windowsAccent);
+  root.style.setProperty("--primary", windowsAccent);
+  const rgb = windowsAccent.match(/[0-9a-f]{2}/gi)?.map(value => parseInt(value, 16));
+  if (!rgb || rgb.length < 3) return;
+  const linear = rgb.map(value => {
+    value /= 255;
+    return value <= 0.04045 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4;
+  });
+  const luminance = 0.2126 * linear[0] + 0.7152 * linear[1] + 0.0722 * linear[2];
+  root.style.setProperty("--on-primary", luminance > 0.42 ? "#111" : "#fff");
+}
 function setTheme() {
   document.documentElement.dataset.theme = theme.value === "system" ? (colorPreference.matches ? "light" : "dark") : theme.value;
+  applySystemAccent();
 }
 theme.onchange = () => { localStorage.setItem("theme", theme.value); setTheme(); };
 colorPreference.addEventListener("change", setTheme);
@@ -559,7 +575,7 @@ renderApps();
 renderInstall();
 if (window.__TAURI__) {
   invoke("system_accent", {}).then(color => {
-    if (color) document.documentElement.style.setProperty("--accent", color);
+    if (color) { windowsAccent = color; applySystemAccent(); }
   }).catch(() => {});
   window.__TAURI__.event?.listen("operation-close-requested", () => {
     const dialog = $("close-dialog");
