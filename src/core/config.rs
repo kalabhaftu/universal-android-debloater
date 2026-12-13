@@ -1,6 +1,5 @@
 use crate::core::sync::{get_android_sdk, User};
 use crate::core::utils::DisplayablePath;
-use crate::gui::views::settings::Settings;
 use crate::CONFIG_DIR;
 use serde::{Deserialize, Serialize};
 use static_init::dynamic;
@@ -14,10 +13,19 @@ pub struct Config {
     pub devices: Vec<DeviceSettings>,
 }
 
-#[derive(Default, Debug, Serialize, Deserialize, Clone)]
+#[derive(Debug, Serialize, Deserialize, Clone)]
 pub struct GeneralSettings {
     pub theme: String,
     pub expert_mode: bool,
+}
+
+impl Default for GeneralSettings {
+    fn default() -> Self {
+        Self {
+            theme: "AMOLED".to_string(),
+            expert_mode: false,
+        }
+    }
 }
 
 #[derive(Default, Debug, Clone)]
@@ -53,19 +61,19 @@ impl Default for DeviceSettings {
 static CONFIG_FILE: PathBuf = CONFIG_DIR.join("config.toml");
 
 impl Config {
-    pub fn save_changes(settings: &Settings, device_id: &String) {
+    pub fn save_changes(
+        general: &GeneralSettings,
+        device_settings: &DeviceSettings,
+        device_id: &str,
+    ) {
         let mut config = Self::load_configuration_file();
-        if let Some(device) = config
-            .devices
-            .iter_mut()
-            .find(|x| x.device_id == *device_id)
-        {
-            *device = settings.device.clone();
+        if let Some(device) = config.devices.iter_mut().find(|x| x.device_id == device_id) {
+            *device = device_settings.clone();
         } else {
             debug!("config: New device settings saved");
-            config.devices.push(settings.device.clone());
+            config.devices.push(device_settings.clone());
         }
-        config.general = settings.general.clone();
+        config.general = general.clone();
         let toml = toml::to_string(&config).unwrap();
         fs::write(&*CONFIG_FILE, toml).expect("Could not write config file to disk!");
     }

@@ -5,6 +5,10 @@ could happen to your phone.
 
 <img src="/resources/screenshots/v0.5.0.png" width="850" alt="uad_screenshot">
 
+## About this fork
+
+This public fork is maintained at [kalabhaftu/universal-android-debloater](https://github.com/kalabhaftu/universal-android-debloater). It is based on the original [0x192 Universal Android Debloater](https://github.com/0x192/universal-android-debloater); the original project, maintainers, package lists, and GPL-3.0 license are credited and retained. This fork adds a Slint interface and app-manager features inspired by [ADBAppManager](https://github.com/kalabhaftu/ADBAppManager).
+
 **This software is still in an early stage of development. Check out the issues, and feel free to contribute!**
 
 ## Summary
@@ -26,10 +30,33 @@ That's the main point, right?
 ## Features
 
 - [x] Uninstall/Disable and Restore/Enable system packages
+- [x] Browse both system and user-installed apps with device-provided names and icons
 - [x] Multi-user support (e.g. apps in work profiles)
 - [x] Export/Import your selection in `uad_exported_selection.txt`
 - [x] Multi-device support: you can connect multiple phones at the same time
-- [x] All your actions are logged, so you never forget what you've done
+- [x] Two-step review for package changes, with UAD safety classifications
+- [x] App details and direct clear-data, force-stop, and reinstall-existing actions
+- [x] Bulk install of APK files and split APK bundles, with manifest inspection
+- [x] APK backup and restore, including split APKs (private app data is not included)
+- [x] ADB console, device diagnostics, and wireless pairing/connection
+- [x] Monochrome AMOLED interface, using Slint's software renderer
+
+## Building from source
+
+Install the stable Rust toolchain and Android Platform Tools (`adb`). No API key
+or external API configuration is required. UAD's public package lists are fetched
+without authentication; app labels and icons are read from the connected device
+using the bundled helper, with package IDs as a fallback.
+
+Build the same Windows release configuration used by CI:
+
+```powershell
+cargo build --release --no-default-features --features self-update
+```
+
+The executable is created at `target/release/uad_gui.exe`. The Slint window uses
+its software renderer to avoid GPU-driver artifacts. Runtime device management
+still requires `adb` to be available on `PATH`.
 
 NB : System apps cannot truly be uninstalled without root (see the [FAQ](https://github.com/0x192/universal-android-debloater/wiki/FAQ))
 
@@ -153,9 +180,7 @@ NB : System apps cannot truly be uninstalled without root (see the [FAQ](https:/
     </details>
     </p>
 
-- Download the latest release of UAD GUI for your Operating System [here](https://github.com/0x192/universal-android-debloater/releases).
-  Take the `opengl` version only if the default version (with a Vulkan backend)
-  doesn't launch.
+- Download this fork's latest release for your Operating System [here](https://github.com/kalabhaftu/universal-android-debloater/releases).
 
 **NOTE:** Chinese phones users may need to use the AOSP list for removing some stock
 apps because those Chinese manufacturers (especially Xiaomi and Huawei) have been
@@ -173,7 +198,6 @@ That means I need you! I'm sure you want to make this project better anyway.
 
 ## Special thanks
 
-- [@mawilms](https://github.com/mawilms) for his LotRO plugin manager ([Lembas](https://github.com/mawilms/lembas))
-  which helped me a lot to understand how to use the [Iced](https://github.com/hecrj/iced)
-  GUI library.
-- [@casperstorm](https://github.com/casperstorm) for the UI/UX inspiration.
+- The maintainers and contributors of the original [0x192 Universal Android Debloater](https://github.com/0x192/universal-android-debloater), whose code, package data, and GPL-3.0 license this fork builds on.
+- [ADBAppManager](https://github.com/kalabhaftu/ADBAppManager) for the app-manager feature set and the bundled DEX helper. Its MIT notice is included at `resources/assets/NOTICE_APP_MANAGER_DEX.txt`.
+- The [Slint](https://slint.dev/) project for the cross-platform UI toolkit.

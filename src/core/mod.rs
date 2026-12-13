@@ -1,7 +1,11 @@
+pub mod adb_control;
+pub mod apk_installer;
+pub mod app_backup;
+pub mod app_export;
 pub mod config;
+pub mod package;
 pub mod save;
 pub mod sync;
-pub mod theme;
 pub mod uad_lists;
 pub mod update;
 pub mod utils;

@@ -1,13 +1,16 @@
+use crate::core::package::PackageRow;
 use crate::core::uad_lists::PackageState;
-use crate::gui::views::list::PackageInfo;
-use crate::gui::widgets::package_row::PackageRow;
+use crate::CACHE_DIR;
 use regex::Regex;
 use retry::{delay::Fixed, retry, OperationResult};
 use serde::{Deserialize, Serialize};
 use static_init::dynamic;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::env;
+use std::fs;
+use std::path::PathBuf;
 use std::process::Command;
+use std::time::{Duration, SystemTime};
 
 #[cfg(target_os = "windows")]
 use std::os::windows::process::CommandExt;
@@ -95,11 +98,146 @@ pub fn adb_shell_command(shell: bool, args: &str) -> Result<String, String> {
     }
 }
 
+#[derive(Debug, Clone, Default)]
+pub struct AppMetadata {
+    pub label: String,
+    pub icon_path: Option<PathBuf>,
+}
+
+/// Reads localized app labels and exports launcher icons with Android's PackageManager.
+/// The helper is a small DEX shipped with UAD; extraction is best-effort so devices that
+/// restrict app_process still load the package list with package IDs as the fallback.
+pub fn fetch_app_metadata() -> HashMap<String, AppMetadata> {
+    const HELPER: &[u8] = include_bytes!("../../resources/assets/app_manager_helper.dex");
+    const HELPER_REMOTE: &str = "/data/local/tmp/app_manager";
+
+    let helper_local = CACHE_DIR.join("app_manager_helper.dex");
+    let serial = env::var("ANDROID_SERIAL").unwrap_or_else(|_| "default".to_string());
+    let safe_serial: String = serial
+        .chars()
+        .map(|character| {
+            if character.is_ascii_alphanumeric() || "-_".contains(character) {
+                character
+            } else {
+                '_'
+            }
+        })
+        .collect();
+    let icon_dir = CACHE_DIR.join("icons").join(safe_serial);
+    if fs::create_dir_all(&icon_dir).is_err() || fs::write(&helper_local, HELPER).is_err() {
+        return HashMap::new();
+    }
+
+    let mut push = Command::new("adb");
+    push.arg("push").arg(&helper_local).arg(HELPER_REMOTE);
+    #[cfg(target_os = "windows")]
+    let push = push.creation_flags(0x08000000);
+    if !push
+        .output()
+        .map(|output| output.status.success())
+        .unwrap_or(false)
+    {
+        return HashMap::new();
+    }
+
+    let output = adb_shell_command(
+        true,
+        &format!("export CLASSPATH={HELPER_REMOTE}; app_process / Main"),
+    );
+    let Ok(output) = output else {
+        return HashMap::new();
+    };
+
+    let mut metadata = HashMap::new();
+    for line in output
+        .lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty())
+    {
+        if line.starts_with("USER:") {
+            continue;
+        }
+        let parts: Vec<&str> = line.splitn(6, ':').collect();
+        if parts.len() < 6 {
+            continue;
+        }
+        let package_name = parts[3].trim();
+        let label = parts[5].trim();
+        if package_name.is_empty() || label.is_empty() {
+            continue;
+        }
+        metadata.insert(
+            package_name.to_string(),
+            AppMetadata {
+                label: label.to_string(),
+                icon_path: None,
+            },
+        );
+    }
+
+    let mut package_names = metadata.keys().cloned().collect::<Vec<_>>();
+    package_names.sort_unstable();
+    let inventory = package_names.join("\n");
+    let inventory_marker = icon_dir.join(".package-inventory");
+    let inventory_matches = fs::read_to_string(&inventory_marker)
+        .map(|cached| cached == inventory)
+        .unwrap_or(false);
+    let cache_is_fresh = fs::metadata(&inventory_marker)
+        .and_then(|metadata| metadata.modified())
+        .ok()
+        .and_then(|modified| SystemTime::now().duration_since(modified).ok())
+        .is_some_and(|age| age < Duration::from_secs(24 * 60 * 60));
+
+    // Labels are cheap to query on every refresh. Bulk icon rasterization and
+    // pulling are skipped until the package inventory changes or this cache is
+    // a day old; cache per device because OEM icons can differ by firmware.
+    if !inventory_matches || !cache_is_fresh {
+        let export = adb_shell_command(
+            true,
+            &format!(
+                "export CLASSPATH={HELPER_REMOTE}; app_process / Main -icon /data/local/tmp/icons"
+            ),
+        );
+        if export.is_ok() {
+            let mut pull = Command::new("adb");
+            pull.args(["pull", "/data/local/tmp/icons/."])
+                .arg(&icon_dir);
+            #[cfg(target_os = "windows")]
+            let pull = pull.creation_flags(0x08000000);
+            if pull
+                .output()
+                .map(|output| output.status.success())
+                .unwrap_or(false)
+            {
+                let _ = fs::write(&inventory_marker, inventory);
+            }
+        }
+    }
+
+    for (package_name, app) in &mut metadata {
+        let icon = icon_dir.join(format!("{package_name}.png"));
+        if icon.is_file() {
+            app.icon_path = Some(icon);
+        }
+    }
+
+    metadata
+}
+
 #[derive(Debug, Clone)]
 pub enum CommandType {
     PackageManager(PackageInfo),
     Shell,
 }
+
+/// UI-independent context associated with a package-manager command.
+#[derive(Debug, Clone, Default)]
+pub struct PackageInfo {
+    pub i_user: usize,
+    pub index: usize,
+    pub removal: String,
+}
+
 pub async fn perform_adb_commands(
     action: String,
     command_type: CommandType,
@@ -147,6 +285,36 @@ pub fn list_all_system_packages(user_id: Option<&User>) -> String {
     adb_shell_command(true, &action)
         .unwrap_or_else(|_| String::new())
         .replace("package:", "")
+}
+
+/// Return every package known to Package Manager for a user, including apps
+/// uninstalled only for that user. System and user apps are distinguished by
+/// comparing against `list_all_system_packages`.
+pub fn list_all_packages(user_id: Option<&User>) -> String {
+    let action = format!("pm list packages -u{}", user_flag(user_id));
+    adb_shell_command(true, &action)
+        .unwrap_or_default()
+        .replace("package:", "")
+}
+
+pub fn hashset_packages(state: PackageState, user_id: Option<&User>) -> HashSet<String> {
+    let user = user_flag(user_id);
+    let action = match state {
+        PackageState::Enabled => format!("pm list packages -e{user}"),
+        PackageState::Disabled => format!("pm list packages -d{user}"),
+        _ => String::new(),
+    };
+    if action.is_empty() {
+        return HashSet::new();
+    }
+    adb_shell_command(true, &action)
+        .unwrap_or_default()
+        .replace("package:", "")
+        .lines()
+        .map(str::trim)
+        .filter(|name| !name.is_empty())
+        .map(str::to_owned)
+        .collect()
 }
 
 pub fn hashset_system_packages(state: PackageState, user_id: Option<&User>) -> HashSet<String> {

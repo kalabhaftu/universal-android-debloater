@@ -6,12 +6,18 @@ on:
       - "Cargo.lock"
       - "Cargo.toml"
       - "**.json"
+      - "**/*.slint"
+      - "build.rs"
+      - "resources/assets/**"
   pull_request:
     paths:
       - "**.rs"
       - "Cargo.lock"
       - "Cargo.toml"
       - "**.json"
+      - "**/*.slint"
+      - "build.rs"
+      - "resources/assets/**"
 
 jobs:
   lint:
@@ -40,7 +46,6 @@ jobs:
             args: " --all -- --check"
     steps:
       - uses: actions/checkout@v3
-      - uses: rui314/setup-mold@v1 # faster linker
       - uses: actions/cache@v3
         with:
           path: |

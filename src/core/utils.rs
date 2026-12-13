@@ -1,7 +1,9 @@
-use crate::core::sync::{hashset_system_packages, list_all_system_packages, User};
-use crate::core::theme::Theme;
+use crate::core::package::PackageKind;
+use crate::core::package::PackageRow;
+use crate::core::sync::{
+    hashset_packages, list_all_packages, list_all_system_packages, AppMetadata, User,
+};
 use crate::core::uad_lists::{Package, PackageState, Removal, UadList};
-use crate::gui::widgets::package_row::PackageRow;
 use chrono::offset::Utc;
 use chrono::DateTime;
 use std::collections::HashMap;
@@ -12,17 +14,27 @@ use std::{fmt, fs};
 pub fn fetch_packages(
     uad_lists: &HashMap<String, Package>,
     user_id: Option<&User>,
+    app_metadata: &HashMap<String, AppMetadata>,
 ) -> Vec<PackageRow> {
-    let all_system_packages = list_all_system_packages(user_id); // installed and uninstalled packages
-    let enabled_system_packages = hashset_system_packages(PackageState::Enabled, user_id);
-    let disabled_system_packages = hashset_system_packages(PackageState::Disabled, user_id);
+    let all_packages = list_all_packages(user_id);
+    let system_packages = list_all_system_packages(user_id)
+        .lines()
+        .map(str::trim)
+        .map(str::to_owned)
+        .collect::<std::collections::HashSet<_>>();
+    let enabled_packages = hashset_packages(PackageState::Enabled, user_id);
+    let disabled_packages = hashset_packages(PackageState::Disabled, user_id);
     let mut description;
     let mut uad_list;
     let mut state;
     let mut removal;
     let mut user_package: Vec<PackageRow> = Vec::new();
 
-    for p_name in all_system_packages.lines() {
+    for p_name in all_packages
+        .lines()
+        .map(str::trim)
+        .filter(|name| !name.is_empty())
+    {
         state = PackageState::Uninstalled;
         description = "[No description] : CONTRIBUTION WELCOMED";
         uad_list = UadList::Unlisted;
@@ -37,27 +49,37 @@ pub fn fetch_packages(
             removal = uad_lists.get(p_name).unwrap().removal;
         }
 
-        if enabled_system_packages.contains(p_name) {
+        if enabled_packages.contains(p_name) {
             state = PackageState::Enabled;
-        } else if disabled_system_packages.contains(p_name) {
+        } else if disabled_packages.contains(p_name) {
             state = PackageState::Disabled;
         }
 
-        let package_row =
-            PackageRow::new(p_name, state, description, uad_list, removal, false, false);
+        let metadata = app_metadata.get(p_name);
+        let package_row = PackageRow::new(
+            if system_packages.contains(p_name) {
+                PackageKind::System
+            } else {
+                PackageKind::User
+            },
+            p_name,
+            metadata.map_or(p_name, |app| app.label.as_str()),
+            metadata.and_then(|app| app.icon_path.as_deref()),
+            state,
+            description,
+            uad_list,
+            removal,
+            false,
+            false,
+        );
         user_package.push(package_row);
     }
-    user_package.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
+    user_package.sort_by(|a, b| {
+        a.display_name
+            .to_lowercase()
+            .cmp(&b.display_name.to_lowercase())
+    });
     user_package
-}
-
-pub fn string_to_theme(theme: &str) -> Theme {
-    match theme {
-        "Dark" => Theme::Dark,
-        "Light" => Theme::Light,
-        "Lupin" => Theme::Lupin,
-        _ => Theme::Lupin,
-    }
 }
 
 pub fn setup_uad_dir(dir: Option<PathBuf>) -> PathBuf {
