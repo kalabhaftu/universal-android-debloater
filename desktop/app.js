@@ -86,7 +86,8 @@ function drawIcon(name) {
     package:"M12 3l8 4.5v9L12 21l-8-4.5v-9L12 3zm-8 4.5 8 4.5 8-4.5m-8 4.5v9m-4-15.75 8 4.5",
     chevron:"m9 6 6 6-6 6",
     search:"M10.5 4a6.5 6.5 0 1 0 0 13 6.5 6.5 0 1 0 0-13zm5 11.5 4.5 4.5",
-    filter:"M4 6h16M7 12h10m-7 6h4"
+    filter:"M4 6h16M7 12h10m-7 6h4",
+    uninstall:"M4 7h16M10 11v6m4-6v6M5 7l1 14h12l1-14M9 7V4h6v3"
   };
   const ns = "http://www.w3.org/2000/svg";
   const svg = document.createElementNS(ns, "svg");
@@ -263,6 +264,13 @@ function updateSelection() {
   $("counts").textContent = `${visible.length} shown / ${state.apps.length} apps · ${state.selected.size} selected · ${visible.length - selectedVisible} unselected here`;
   $("counts").title = $("counts").textContent;
   $("backup").disabled = state.busy || !device() || !state.selected.size;
+  const uninstallable = state.apps.filter(app => state.selected.has(app.package) && app.state !== "Uninstalled");
+  const alreadyUninstalled = state.selected.size - uninstallable.length;
+  $("uninstall-selected").textContent = `Uninstall selected (${uninstallable.length})`;
+  $("uninstall-selected").title = alreadyUninstalled
+    ? `${uninstallable.length} selected apps can be uninstalled; ${alreadyUninstalled} already uninstalled will be skipped.`
+    : `Uninstall ${uninstallable.length} selected apps`;
+  $("uninstall-selected").disabled = state.busy || !device() || !uninstallable.length;
   $("stage").disabled = state.busy || !state.selected.size;
   $("review").disabled = state.busy || !state.plan.size;
   $("review").textContent = `Review (${state.plan.size})`;
@@ -348,8 +356,10 @@ async function inspect(app) {
   const field = (label, value) => fields.append(node("dt", label), node("dd", value));
   field("Package", app.package); field("State", app.state); field("Safety", app.risk);
   const actions = node("div", null, "button-group");
-  for (const [op, label] of [["stop","Force stop"],["clear","Clear data"],["restore","Restore"],["backup","Back up APKs"]]) {
-    actions.append(button(label, () => op === "backup" ? backup([app.package]) : confirmApply([{package:app.package, operation:op}])));
+  for (const [op, label] of [["uninstall","Uninstall app"],["stop","Force stop"],["clear","Clear data"],["restore","Restore"],["backup","Back up APKs"]]) {
+    const actionButton = button(label, () => op === "backup" ? backup([app.package]) : confirmApply([{package:app.package, operation:op}], op === "uninstall" ? "Uninstall" : "Apply"));
+    if (op === "uninstall") actionButton.disabled = state.busy || !device() || app.state === "Uninstalled";
+    actions.append(actionButton);
   }
   pane.replaceChildren(head, fields, actions);
   const loading = node("p", "Loading device details…", "hint"); pane.append(loading);
@@ -393,14 +403,17 @@ function formatResults(results) {
     return item.name + (item.user == null ? "" : " / user " + item.user) + "\n" + (result.Err ? "Failed: " + result.Err : (result.Ok || "Completed"));
   }).join("\n\n");
 }
-async function confirmApply(actions) {
+async function confirmApply(actions, confirmLabel = "Apply", note = "") {
   const list = node("ul");
   const scope = $("all-users").checked ? "Apply to every supported Android user." : "Apply to Android user " + $("users").value + ".";
   for (const action of actions) {
     const app = state.apps.find(row => row.package === action.package);
     list.append(node("li", operationLabels[action.operation ?? action.action] + " · " + (app?.name || action.package) + " · " + (app?.risk || "Unlisted")));
   }
-  if (!await dialog("Review package actions", [node("p", scope), list], "Apply")) return;
+  const content = [node("p", scope)];
+  if (note) content.push(node("p", note, "hint"));
+  content.push(list);
+  if (!await dialog("Review package actions", content, confirmLabel)) return;
   await run(async () => {
     const results = await request("apply", {actions:actions.map(item => ({package:item.package,action:item.operation ?? item.action})), expert:$("expert").checked, all_users:$("all-users").checked});
     for (const action of actions) if (results.some(result => result.name === action.package) &&
@@ -411,6 +424,13 @@ async function confirmApply(actions) {
     status(failures ? `${failures} actions failed. See ADB console for details.` : `${results.length} package actions completed.`);
   }, "Applying reviewed actions…");
 }
+$("uninstall-selected").onclick = () => {
+  const apps = state.apps.filter(app => state.selected.has(app.package) && app.state !== "Uninstalled");
+  const skipped = state.selected.size - apps.length;
+  if (!apps.length) return;
+  const note = skipped ? `${skipped} selected app${skipped === 1 ? " is" : "s are"} already uninstalled and will be skipped.` : "";
+  confirmApply(apps.map(app => ({package:app.package, operation:"uninstall"})), `Uninstall ${apps.length}`, note);
+};
 $("review").onclick = () => confirmApply([...state.plan].map(([packageId, operation]) => ({package:packageId, action:operation})));
 function backup(packages) {
   return run(async () => {
