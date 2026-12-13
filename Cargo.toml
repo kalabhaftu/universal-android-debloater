@@ -33,6 +33,9 @@ retry = { version = "^2.0.0" }
 rusty-axml = "0.2.1"
 zip = { version = "4.3.0", default-features = false, features = ["deflate"] }
 
+[target.'cfg(target_os = "windows")'.dependencies]
+slint = { version = "1.19.1", default-features = false, features = ["unstable-winit-030"] }
+
 [build-dependencies]
 slint-build = "1.19.1"
 

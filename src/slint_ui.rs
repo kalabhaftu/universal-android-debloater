@@ -205,6 +205,8 @@ impl BackendState {
     }
 
     fn update_filters(&mut self) {
+        self.selected_app_index = -1;
+        self.app_inspector.clear();
         let Some(packages) = self.packages.get(self.selected_user_index) else {
             self.filtered_packages.clear();
             return;
@@ -1049,6 +1051,8 @@ fn register_callbacks(
             let mut state_guard = state
                 .lock()
                 .unwrap_or_else(|poisoned| poisoned.into_inner());
+            state_guard.selected_app_index = -1;
+            state_guard.app_inspector.clear();
             if let Some(package_index) = state_guard
                 .filtered_packages
                 .get(visible_index as usize)
@@ -1074,10 +1078,12 @@ fn register_callbacks(
                         "{}\n{}\n{}\nState: {} · Risk: {}",
                         display_name, package_name, description, package_state, removal
                     );
-                    state_guard.status = description;
                 }
             }
-            render_locked(&weak, &state_guard);
+            if let Some(ui) = weak.upgrade() {
+                ui.set_selectedAppIndex(state_guard.selected_app_index);
+                ui.set_appInspector(state_guard.app_inspector.clone().into());
+            }
         });
     }
     for (callback, operation, label) in [
@@ -2187,5 +2193,30 @@ pub fn run() -> Result<(), slint::PlatformError> {
         render(&ui, &state_guard);
     }
     begin_refresh(ui.as_weak(), state, logcat);
+    #[cfg(target_os = "windows")]
+    {
+        use slint::winit_030::winit::{platform::windows::WindowExtWindows, window::Icon};
+        use slint::winit_030::WinitWindowAccessor;
+
+        let weak = ui.as_weak();
+        slint::spawn_local(async move {
+            let Some(ui) = weak.upgrade() else {
+                return;
+            };
+            let Some(pixels) = ui.get_brandIcon().to_rgba8() else {
+                return;
+            };
+            let Ok(icon) =
+                Icon::from_rgba(pixels.as_bytes().to_vec(), pixels.width(), pixels.height())
+            else {
+                return;
+            };
+            if let Ok(window) = ui.window().winit_window().await {
+                window.set_taskbar_icon(Some(icon));
+            }
+        })
+        .map_err(|error| slint::PlatformError::from(error.to_string()))?;
+    }
+
     ui.run()
 }

@@ -48,15 +48,30 @@ export struct ApkFileRow {
     selected: bool,
 }
 
+component ToolIcon inherits Path {
+    in property <brush> ink: Theme.secondary;
+    width: 18px;
+    height: 18px;
+    viewbox-width: 24;
+    viewbox-height: 24;
+    stroke: ink;
+    stroke-width: 1.85px;
+}
+
 component MonoButton inherits FocusScope {
     in property <string> caption;
+    in property <string> glyph;
+    in property <bool> leading;
+    in property <bool> quiet;
+    in property <bool> active;
     callback clicked();
 
     height: 36px;
     min-width: 76px;
+    horizontal-stretch: 0;
     key-pressed(event) => {
         if (event.text == Key.Return || event.text == Key.Space) {
-            root.clicked();
+            if root.enabled { root.clicked(); }
             accept
         } else {
             reject
@@ -65,15 +80,22 @@ component MonoButton inherits FocusScope {
 
     Rectangle {
         border-radius: 5px;
-        background: touch.pressed ? Theme.control-pressed : Theme.control;
+        background: touch.pressed ? Theme.control-pressed : root.active ? Theme.selected : touch.has-hover && root.enabled ? Theme.control : root.quiet ? transparent : Theme.surface;
         border-width: 1px;
-        border-color: root.has-focus ? Theme.foreground : Theme.border-strong;
+        border-color: root.has-focus ? Theme.foreground : root.quiet && !root.active ? transparent : Theme.border-strong;
         accessible-role: button;
         accessible-label: root.caption;
         accessible-action-default => { root.clicked(); }
         HorizontalLayout {
             padding-left: 12px;
             padding-right: 12px;
+            spacing: 8px;
+            alignment: root.leading ? start : center;
+            cross-axis-alignment: center;
+            if root.glyph != "": ToolIcon {
+                commands: root.glyph;
+                ink: root.enabled ? Theme.secondary : Theme.subtle;
+            }
             Text {
                 text: root.caption;
                 color: root.enabled ? Theme.foreground : Theme.subtle;
@@ -87,6 +109,11 @@ component MonoButton inherits FocusScope {
             clicked => { root.clicked(); }
         }
     }
+}
+
+component NavigationButton inherits MonoButton {
+    leading: true;
+    quiet: true;
 }
 
 component MonoCheckBox inherits FocusScope {
@@ -115,6 +142,7 @@ component MonoCheckBox inherits FocusScope {
 
     HorizontalLayout {
         spacing: root.text == "" ? 0px : 8px;
+        cross-axis-alignment: center;
         alignment: root.text == "" ? center : start;
         Rectangle {
             width: 20px;
@@ -157,11 +185,9 @@ component PackageCard inherits Rectangle {
     callback action(int);
     callback details(int);
 
-    height: 70px;
-    background: app.selected ? Theme.selected : Theme.surface;
-    border-radius: 10px;
-    border-width: 1px;
-    border-color: Theme.border;
+    height: 58px;
+    background: app.selected ? Theme.selected : Theme.canvas;
+
 
     HorizontalLayout {
         padding-left: 16px;
@@ -170,11 +196,11 @@ component PackageCard inherits Rectangle {
         cross-axis-alignment: center;
 
         VerticalLayout {
-            width: 48px;
+            width: 28px;
             spacing: 2px;
             alignment: center;
             MonoCheckBox {
-                width: 48px;
+                width: 28px;
                 label: "Select app";
                 checked: app.selected;
                 toggled(checked) => { root.selection_changed(root.rowIndex, checked); }
@@ -182,8 +208,8 @@ component PackageCard inherits Rectangle {
         }
 
         Rectangle {
-            width: 42px;
-            height: 42px;
+            width: 34px;
+            height: 34px;
             border-radius: 9px;
             background: Theme.control;
             clip: true;
@@ -191,20 +217,16 @@ component PackageCard inherits Rectangle {
             if app.icon.width > 0: Image {
                 source: app.icon;
                 image-fit: contain;
-                width: 42px;
-                height: 42px;
+                width: 34px;
+                height: 34px;
             }
-            if app.icon.width <= 0: Text {
-                text: "A";
-                color: Theme.foreground;
-                font-size: 15px;
-                horizontal-alignment: center;
-                vertical-alignment: center;
+            if app.icon.width <= 0: ToolIcon {
+                commands: "M12 2L21 7V17L12 22L3 17V7ZM3 7L12 12L21 7M12 12V22M7.5 4.5L16.5 9.5";
             }
         }
 
         VerticalLayout {
-            spacing: 8px;
+            spacing: 3px;
             horizontal-stretch: 1;
             Text {
                 text: app.label;
@@ -250,7 +272,7 @@ component PackageCard inherits Rectangle {
             clicked => { root.action(root.rowIndex); }
         }
         MonoButton {
-            caption: "Details";
+            caption: "Inspect"; quiet: true;
             min-width: 54px;
             clicked => { root.details(root.rowIndex); }
         }
@@ -260,6 +282,8 @@ component PackageCard inherits Rectangle {
 
 export component MainWindow inherits Window {
     title: "Universal Android Debloater";
+    out property <image> brandIcon: @image-url("../resources/assets/uad-icon.png");
+    icon: brandIcon;
     preferred-width: 1100px;
     preferred-height: 720px;
     min-width: 1024px;
@@ -298,6 +322,7 @@ export component MainWindow inherits Window {
     in-out property <bool> allowDowngrade: false;
     in-out property <bool> skipIfInstalledSameOrNewer: true;
     in-out property <int> selectedAppIndex: -1;
+    property <bool> compactRows: root.width < (root.selectedAppIndex >= 0 ? 1360px : 1110px);
     in-out property <string> appInspector;
     in-out property <string> diagnosticsText;
     in-out property <string> consoleText;
@@ -353,352 +378,412 @@ export component MainWindow inherits Window {
     callback connect_wireless_adb(string);
     callback disconnect_wireless_adb();
 
-    VerticalLayout {
+    HorizontalLayout {
         x: 0px;
-        y: 0px;
+        width: root.width;
+        height: root.height;
 
         Rectangle {
+            width: 156px;
             background: Theme.header;
-            border-color: Theme.border;
-            border-width: 0px;
-            height: 108px;
             VerticalLayout {
-                padding-left: 16px;
-                padding-right: 16px;
-                padding-top: 10px;
-                padding-bottom: 10px;
-                spacing: 8px;
-
+                padding: 12px;
+                spacing: 5px;
                 HorizontalLayout {
-                    spacing: 16px;
+                    height: 52px;
+                    spacing: 9px;
+                    cross-axis-alignment: center;
+                    padding-left: 6px;
                     Rectangle {
-                        width: 36px;
-                        height: 36px;
-                        border-radius: 9px;
+                        width: 30px;
+                        height: 30px;
                         background: Theme.icon-backplate;
-                        clip: true;
-                        Image {
-                            source: @image-url("../resources/assets/uad-icon.png");
-                            image-fit: contain;
-                            width: 36px;
-                            height: 36px;
-                        }
+                        border-radius: 7px;
+                        Image { source: root.brandIcon; width: 28px; height: 28px; image-fit: contain; }
                     }
-                    VerticalLayout {
-                        spacing: 8px;
-                        Text { text: "Universal Android Debloater"; color: Theme.foreground; font-size: 17px; }
-                        Text { text: "Android app manager"; color: Theme.muted; font-size: 11px; }
-                    }
-                    Rectangle { horizontal-stretch: 1; }
-                    Text { text: "0.6.0"; color: Theme.muted; font-size: 12px; }
+                    Text { text: "Debloater"; color: Theme.foreground; font-size: 16px; font-weight: 600; }
                 }
+                NavigationButton { caption: "Apps"; active: root.currentView == "Apps"; glyph: "M4 3H9Q10 3 10 4V9Q10 10 9 10H4Q3 10 3 9V4Q3 3 4 3ZM15 3H20Q21 3 21 4V9Q21 10 20 10H15Q14 10 14 9V4Q14 3 15 3ZM4 14H9Q10 14 10 15V20Q10 21 9 21H4Q3 21 3 20V15Q3 14 4 14ZM15 14H20Q21 14 21 15V20Q21 21 20 21H15Q14 21 14 20V15Q14 14 15 14Z"; clicked => { root.page_changed("Apps"); } }
+                NavigationButton { caption: "Install APKs"; active: root.currentView == "Install"; glyph: "M4 14V20H20V14M12 3V15M7 10L12 15L17 10"; clicked => { root.page_changed("Install"); } }
+                NavigationButton { caption: "Console"; active: root.currentView == "Console"; glyph: "M5 4H19Q22 4 22 7V17Q22 20 19 20H5Q2 20 2 17V7Q2 4 5 4ZM6 9L9 12L6 15M12 15H18"; clicked => { root.page_changed("Console"); } }
+                NavigationButton { caption: "Wireless"; active: root.currentView == "Wireless"; glyph: "M2 8Q12 0 22 8M5 12Q12 6 19 12M8 16Q12 12 16 16M11 20H13"; clicked => { root.page_changed("Wireless"); } }
+                Rectangle { vertical-stretch: 1; }
+                NavigationButton { caption: "Settings"; active: root.currentView == "Settings"; glyph: "M2 7H6M10 7H22M2 17H14M18 17H22M6 7A2 2 0 1 0 10 7A2 2 0 1 0 6 7M14 17A2 2 0 1 0 18 17A2 2 0 1 0 14 17"; clicked => { root.page_changed("Settings"); } }
+                NavigationButton { caption: "About"; active: root.currentView == "About"; glyph: "M12 3A9 9 0 1 0 12 21A9 9 0 1 0 12 3M12 10V16M12 7V8"; clicked => { root.page_changed("About"); } }
+            }
+        }
+        Rectangle { width: 1px; background: Theme.border; }
 
+        VerticalLayout {
+            width: root.width - 157px;
+            Rectangle {
+                height: 60px;
+                background: Theme.header;
                 HorizontalLayout {
-                    spacing: 12px;
-                    MonoButton { caption: "Refresh"; clicked => { root.refresh(); } }
-                    MonoButton { caption: "Reboot"; clicked => { root.reboot(); } }
-                    ComboBox {
+                    padding-left: 20px;
+                    padding-right: 20px;
+                    spacing: 10px;
+                    cross-axis-alignment: center;
+                    Text {
+                        text: root.currentView == "Install" ? "Install APKs" : root.currentView == "Wireless" ? "Wireless ADB" : root.currentView;
+                        color: Theme.foreground;
+                        font-size: 20px;
+                        font-weight: 600;
+                        horizontal-stretch: 1;
+                    }
+                    if root.deviceChoices.length > 0 && root.currentDevice != "No devices/emulators found": ComboBox {
                         model: root.deviceChoices;
                         current-index: root.currentDeviceIndex;
                         accessible-label: "Connected Android device";
+                        width: 280px;
                         height: 36px;
                         selected(value) => { root.select_device(value); }
-                        horizontal-stretch: 1;
                     }
-                    Rectangle { horizontal-stretch: 1; }
-                    MonoButton { caption: "Apps"; min-width: 72px; clicked => { root.page_changed("Apps"); } }
-                    MonoButton { caption: "Install"; min-width: 72px; clicked => { root.page_changed("Install"); } }
-                    MonoButton { caption: "Console"; min-width: 72px; clicked => { root.page_changed("Console"); } }
-                    MonoButton { caption: "Wireless"; min-width: 72px; clicked => { root.page_changed("Wireless"); } }
-                    MonoButton { caption: "About"; min-width: 72px; clicked => { root.page_changed("About"); } }
-                    MonoButton { caption: "Settings"; min-width: 72px; clicked => { root.page_changed("Settings"); } }
+                    if root.deviceChoices.length == 0 || root.currentDevice == "No devices/emulators found": Text {
+                        text: "No device connected";
+                        color: Theme.muted;
+                        font-size: 13px;
+                    }
+                    MonoButton { caption: "Refresh"; glyph: "M21 3V9H15M3 21V15H9M21 9A9 9 0 0 0 4 7M3 15A9 9 0 0 0 20 17"; clicked => { root.refresh(); } }
+                    MonoButton { caption: "Reboot"; glyph: "M12 2V12M6 5A9 9 0 1 0 18 5"; enabled: root.currentDevice != "" && root.currentDevice != "No devices/emulators found"; clicked => { root.reboot(); } }
                 }
             }
-        }
+            Rectangle { height: 1px; background: Theme.border; }
 
-        if root.currentView == "Apps": VerticalLayout {
-            padding-left: 16px;
-            padding-right: 16px;
-            padding-top: 16px;
-            padding-bottom: 8px;
-            spacing: 8px;
-            vertical-stretch: 1;
-
-            HorizontalLayout {
-                spacing: 12px;
-                VerticalLayout {
-                    spacing: 6px;
-                    horizontal-stretch: 2;
-                    Text { text: "Search"; color: Theme.muted; font-size: 12px; }
-                    LineEdit {
-                        placeholder-text: "App name or package ID";
-                        text: root.searchQuery;
-                        height: 36px;
-                        font-size: 14px;
-                        horizontal-stretch: 1;
-                        accessible-label: "Search apps by name or package ID";
-                        edited => { root.search_changed(self.text); }
-                    }
-                }
-                VerticalLayout {
-                    spacing: 6px;
-                    horizontal-stretch: 1;
-                    Text { text: "Safety"; color: Theme.muted; font-size: 12px; }
-                    ComboBox {
-                        model: ["Recommended", "Advanced", "Expert", "Unsafe", "Unlisted", "All"];
-                        current-value: root.riskFilter;
-                        height: 36px;
-                        selected(value) => { root.risk_filter_changed(value); }
-                    }
-                }
-                VerticalLayout {
-                    spacing: 6px;
-                    horizontal-stretch: 1;
-                    Text { text: "Status"; color: Theme.muted; font-size: 12px; }
-                    ComboBox {
-                        model: ["Enabled", "Disabled", "Uninstalled", "All packages"];
-                        current-value: root.stateFilter;
-                        height: 36px;
-                        selected(value) => { root.state_filter_changed(value); }
-                    }
-                }
-                VerticalLayout {
-                    spacing: 6px;
-                    horizontal-stretch: 1;
-                    Text { text: "List"; color: Theme.muted; font-size: 12px; }
-                    ComboBox {
-                        model: ["All lists", "aosp", "carrier", "google", "misc", "oem", "pending", "unlisted"];
-                        current-value: root.listFilter;
-                        height: 36px;
-                        selected(value) => { root.list_filter_changed(value); }
-                    }
-                }
-                VerticalLayout {
-                    spacing: 6px;
-                    horizontal-stretch: 1;
-                    Text { text: "App type"; color: Theme.muted; font-size: 12px; }
-                    ComboBox {
-                        model: ["All", "System", "User"];
-                        current-value: root.kindFilter;
-                        height: 36px;
-                        selected(value) => { root.kind_filter_changed(value); }
-                    }
-                }
-            }
-
-            HorizontalLayout {
-                spacing: 16px;
+            if root.currentView == "Apps": VerticalLayout {
+                padding-left: 20px;
+                padding-right: 20px;
+                padding-top: 16px;
+                padding-bottom: 8px;
+                spacing: 8px;
                 vertical-stretch: 1;
-                VerticalLayout {
-                    horizontal-stretch: 3;
-                    vertical-stretch: 1;
-                    spacing: 8px;
-                    HorizontalLayout {
-                        spacing: 12px;
-                        Rectangle { horizontal-stretch: 1; }
-                        MonoButton { caption: "Export app list"; clicked => { root.export_installed_list(); } }
-                    }
-                    HorizontalLayout {
-                        padding-left: 16px;
-                        padding-right: 16px;
-                        spacing: 16px;
-                        Text { text: "SELECT"; color: Theme.muted; font-size: 11px; width: 48px; horizontal-alignment: center; }
-                        Rectangle { width: 42px; }
-                        Text { text: "APPLICATION"; color: Theme.muted; font-size: 12px; horizontal-stretch: 1; }
-                        Text { text: "SAFETY"; color: Theme.muted; font-size: 12px; width: 104px; horizontal-alignment: center; }
-                        if root.width >= 1180px: Text { text: "STATUS"; color: Theme.subtle; font-size: 12px; width: 72px; horizontal-alignment: center; }
-                        if root.width >= 1180px: Text { text: "TYPE"; color: Theme.subtle; font-size: 12px; width: 60px; horizontal-alignment: center; }
-                        Text { text: "ACTION"; color: Theme.muted; font-size: 12px; width: 162px; horizontal-alignment: center; }
-                    }
-                    if root.appRows.length == 0: Rectangle {
-                        vertical-stretch: 1;
-                        background: Theme.canvas;
-                        VerticalLayout {
-                            alignment: center;
-                            spacing: 8px;
-                            Text {
-                                text: root.currentDevice == "" || root.currentDevice == "No devices/emulators found" ? "No Android device selected" : "No apps match these filters";
-                                color: Theme.foreground;
-                                font-size: 16px;
-                                horizontal-alignment: center;
-                            }
-                            Text {
-                                text: root.currentDevice == "" || root.currentDevice == "No devices/emulators found" ? "Connect a phone with USB debugging, then choose it above." : "Adjust or clear the filters to see more packages.";
-                                color: Theme.muted;
-                                font-size: 13px;
-                                horizontal-alignment: center;
-                            }
-                        }
-                    }
-                    if root.appRows.length > 0: ListView {
-                        vertical-stretch: 1;
-                            for app[index] in root.appRows: Rectangle {
-                                height: 78px;
-                                background: transparent;
-                                PackageCard {
-                                    width: parent.width;
-                                    app: app;
-                                    rowIndex: index;
-                                    compact: root.width < 1180px;
-                                    selected(rowIndex) => { root.package_selected(rowIndex); }
-                                    selection_changed(rowIndex, selected) => { root.toggle_selected(rowIndex, selected); }
-                                    action(rowIndex) => { root.package_action(rowIndex); }
-                                    details(rowIndex) => { root.package_selected(rowIndex); }
-                                }
-                            }
-                        }
-                }
-                Rectangle {
-                    width: 244px;
-                    background: Theme.panel;
-                    border-radius: 12px;
-                    border-width: 1px;
-                    border-color: Theme.border;
+
+                HorizontalLayout {
+                    spacing: 12px;
                     VerticalLayout {
-                        padding: 16px;
-                        spacing: 8px;
-                        Text { text: "App inspector"; color: Theme.foreground; font-size: 17px; }
-                        if root.selectedAppIndex >= 0: Text {
-                            text: root.appInspector;
-                            color: Theme.secondary;
-                            font-size: 13px;
-                            wrap: word-wrap;
-                            vertical-stretch: 1;
-                        }
-                        if root.selectedAppIndex < 0: Text {
-                            text: "Select an app to review its package details and available actions.";
-                            color: Theme.muted;
-                            font-size: 13px;
-                            wrap: word-wrap;
-                            vertical-stretch: 1;
-                        }
-                        MonoButton {
-                            caption: "Clear data";
-                            enabled: root.selectedAppIndex >= 0;
-                            clicked => { root.clear_data(root.selectedAppIndex); }
-                        }
-                        MonoButton {
-                            caption: "Force stop";
-                            enabled: root.selectedAppIndex >= 0;
-                            clicked => { root.force_stop(root.selectedAppIndex); }
-                        }
-                        MonoButton {
-                            caption: "Reinstall existing";
-                            enabled: root.selectedAppIndex >= 0;
-                            clicked => { root.reinstall_existing(root.selectedAppIndex); }
-                        }
-                    }
-                }
-            }
-
-            HorizontalLayout {
-                padding-bottom: 4px;
-                spacing: 12px;
-                MonoButton { caption: "Select all matching"; enabled: root.appRows.length > 0; clicked => { root.select_all(); } }
-                MonoButton { caption: "Clear selection"; clicked => { root.clear_selection(); } }
-                Rectangle { horizontal-stretch: 1; }
-                Text { text: root.status; color: Theme.muted; vertical-alignment: center; }
-                MonoButton {
-                    caption: "Review selection (" + root.selectedCount + ")";
-                    enabled: root.selectedCount > 0;
-                    clicked => { root.review_selection(); }
-                }
-            }
-        }
-
-        if root.currentView == "Install": VerticalLayout {
-            padding-left: 24px;
-            padding-right: 24px;
-            padding-top: 16px;
-            padding-bottom: 16px;
-            spacing: 16px;
-            vertical-stretch: 1;
-
-            HorizontalLayout {
-                spacing: 8px;
-                VerticalLayout {
-                    spacing: 8px;
-                    Text { text: "Install APKs"; color: Theme.foreground; font-size: 24px; }
-                    Text { text: "Install single APKs or split bundles from your computer."; color: Theme.muted; font-size: 13px; }
-                }
-                Rectangle { horizontal-stretch: 1; }
-                MonoButton { caption: "Choose APK files"; clicked => { root.choose_apk_files(); } }
-            }
-
-            HorizontalLayout {
-                spacing: 8px;
-                Text { text: "APK directory"; color: Theme.muted; font-size: 12px; }
+                        spacing: 6px;
+                        horizontal-stretch: 2;
+                        Text { text: "Search"; color: Theme.muted; font-size: 12px; }
                         LineEdit {
-                    placeholder-text: "Folder containing APK files";
-                    text: root.apkDirectory;
+                            placeholder-text: "Name or package ID";
+                            text: root.searchQuery;
                             height: 36px;
                             font-size: 14px;
-                    horizontal-stretch: 1;
-                    accessible-label: "APK folder to scan";
-                    edited => { root.apkDirectory = self.text; }
-                }
-                MonoButton { caption: "Browse"; clicked => { root.browse_apk_directory(); } }
-                MonoButton { caption: "Scan folder"; clicked => { root.scan_apk_directory(root.apkDirectory); } }
-            }
-
-            HorizontalLayout {
-                spacing: 16px;
-                vertical-stretch: 1;
-                Rectangle {
-                    horizontal-stretch: 3;
-                    background: Theme.panel;
-                    border-radius: 12px;
-                    border-width: 1px;
-                    border-color: Theme.border;
+                            horizontal-stretch: 1;
+                            accessible-label: "Search apps by name or package ID";
+                            edited => { root.search_changed(self.text); }
+                        }
+                    }
                     VerticalLayout {
-                        padding: 8px;
+                        spacing: 6px;
+                        horizontal-stretch: 1;
+                        Text { text: "Safety"; color: Theme.muted; font-size: 12px; }
+                        ComboBox {
+                            min-width: 112px;
+                            model: ["Recommended", "Advanced", "Expert", "Unsafe", "Unlisted", "All"];
+                            current-value: root.riskFilter;
+                            height: 36px;
+                            selected(value) => { root.risk_filter_changed(value); }
+                        }
+                    }
+                    VerticalLayout {
+                        spacing: 6px;
+                        horizontal-stretch: 1;
+                        Text { text: "Status"; color: Theme.muted; font-size: 12px; }
+                        ComboBox {
+                            min-width: 112px;
+                            model: ["Enabled", "Disabled", "Uninstalled", "All packages"];
+                            current-value: root.stateFilter;
+                            height: 36px;
+                            selected(value) => { root.state_filter_changed(value); }
+                        }
+                    }
+                    VerticalLayout {
+                        spacing: 6px;
+                        horizontal-stretch: 1;
+                        Text { text: "List"; color: Theme.muted; font-size: 12px; }
+                        ComboBox {
+                            min-width: 112px;
+                            model: ["All lists", "aosp", "carrier", "google", "misc", "oem", "pending", "unlisted"];
+                            current-value: root.listFilter;
+                            height: 36px;
+                            selected(value) => { root.list_filter_changed(value); }
+                        }
+                    }
+                    VerticalLayout {
+                        spacing: 6px;
+                        horizontal-stretch: 1;
+                        Text { text: "App type"; color: Theme.muted; font-size: 12px; }
+                        ComboBox {
+                            min-width: 112px;
+                            model: ["All", "System", "User"];
+                            current-value: root.kindFilter;
+                            height: 36px;
+                            selected(value) => { root.kind_filter_changed(value); }
+                        }
+                    }
+                }
+
+                HorizontalLayout {
+                    spacing: 16px;
+                    vertical-stretch: 1;
+                    VerticalLayout {
+                        horizontal-stretch: 3;
+                        vertical-stretch: 1;
                         spacing: 8px;
                         HorizontalLayout {
                             padding-left: 16px;
                             padding-right: 16px;
                             spacing: 16px;
-                            Text { text: "FILE / PACKAGE"; color: Theme.subtle; font-size: 10px; horizontal-stretch: 1; }
-                            Text { text: "VERSION"; color: Theme.subtle; font-size: 10px; width: 110px; }
-                            Text { text: "SIZE"; color: Theme.subtle; font-size: 10px; width: 82px; }
-                            Text { text: "BUNDLE"; color: Theme.subtle; font-size: 10px; width: 100px; }
+                            Text { text: ""; color: Theme.muted; font-size: 11px; width: 28px; horizontal-alignment: center; }
+                            Rectangle { width: 34px; }
+                            Text { text: "APPLICATION"; color: Theme.muted; font-size: 12px; horizontal-stretch: 1; }
+                            Text { text: "SAFETY"; color: Theme.muted; font-size: 12px; width: 104px; horizontal-alignment: center; }
+                            if !root.compactRows: Text { text: "STATUS"; color: Theme.subtle; font-size: 12px; width: 72px; horizontal-alignment: center; }
+                            if !root.compactRows: Text { text: "TYPE"; color: Theme.subtle; font-size: 12px; width: 60px; horizontal-alignment: center; }
+                            Text { text: "ACTION"; color: Theme.muted; font-size: 12px; width: 162px; horizontal-alignment: center; }
                         }
-                        ScrollView {
+                        if root.appRows.length == 0: Rectangle {
                             vertical-stretch: 1;
-                            content-width: self.width;
-                            ListView {
-                                for apk[index] in root.apkRows: Rectangle {
-                                    height: 58px;
-                                    background: Theme.surface;
-                                    border-radius: 8px;
-                                    border-width: 1px;
-                                    border-color: Theme.border;
-                                    HorizontalLayout {
-                                        padding-left: 16px;
-                                        padding-right: 16px;
-                                        spacing: 16px;
-                                        MonoCheckBox {
-                                            label: "Select APK for installation";
-                                            checked: apk.selected;
-                                            toggled(checked) => { root.apk_selection_changed(index, checked); }
-                                        }
-                                        VerticalLayout {
-                                            horizontal-stretch: 1;
-                                            spacing: 8px;
-                                            Text { text: apk.file_name; color: Theme.foreground; font-size: 14px; overflow: elide; }
-                                            Text { text: apk.package_id; color: Theme.muted; font-size: 11px; overflow: elide; }
-                                        }
-                                        Text { text: apk.version; color: Theme.secondary; font-size: 12px; width: 110px; overflow: elide; }
-                                        Text { text: apk.size; color: Theme.secondary; font-size: 12px; width: 82px; }
-                                        Text { text: apk.split; color: Theme.secondary; font-size: 12px; width: 100px; }
-                                        MonoButton { caption: "Inspect"; min-width: 72px; clicked => { root.apk_selected(index); } }
+                            background: Theme.canvas;
+                            VerticalLayout {
+                                alignment: center;
+                                spacing: 8px;
+                                Text {
+                                    text: root.currentDevice == "" || root.currentDevice == "No devices/emulators found" ? "No Android device selected" : "No apps match these filters";
+                                    color: Theme.foreground;
+                                    font-size: 16px;
+                                    horizontal-alignment: center;
+                                }
+                                Text {
+                                    text: root.currentDevice == "" || root.currentDevice == "No devices/emulators found" ? "Connect a phone with USB debugging, then choose it above." : "Adjust or clear the filters to see more packages.";
+                                    color: Theme.muted;
+                                    font-size: 13px;
+                                    horizontal-alignment: center;
+                                }
+                            }
+                        }
+                        if root.appRows.length > 0: ListView {
+                            vertical-stretch: 1;
+                                for app[index] in root.appRows: Rectangle {
+                                    height: 59px;
+                                    background: transparent;
+                                    PackageCard {
+                                        width: parent.width;
+                                        app: app;
+                                        rowIndex: index;
+                                        compact: root.compactRows;
+                                        selected(rowIndex) => { root.package_selected(rowIndex); }
+                                        selection_changed(rowIndex, selected) => { root.toggle_selected(rowIndex, selected); }
+                                        action(rowIndex) => { root.package_action(rowIndex); }
+                                        details(rowIndex) => { root.package_selected(rowIndex); }
                                     }
                                 }
+                            }
+                    }
+                    if root.selectedAppIndex >= 0 && root.selectedAppIndex < root.appRows.length: Rectangle {
+                        width: 240px;
+                        background: Theme.panel;
+                        Rectangle { x: 0px; width: 1px; height: parent.height; background: Theme.border; }
+                        VerticalLayout {
+                            padding: 16px;
+                            spacing: 10px;
+                            HorizontalLayout {
+                                cross-axis-alignment: center;
+                                Text { text: "App details"; color: Theme.foreground; font-size: 16px; horizontal-stretch: 1; }
+                                MonoButton {
+                                    caption: "Close";
+                                    quiet: true;
+                                    min-width: 60px;
+                                    clicked => { root.package_selected(-1); }
+                                }
+                            }
+                            ScrollView {
+                                vertical-stretch: 1;
+                                content-width: self.width;
+                                Text {
+                                    y: 0px;
+                                    text: root.appInspector;
+                                    color: Theme.secondary;
+                                    font-size: 13px;
+                                    wrap: word-wrap;
+                                }
+                            }
+                            MonoButton {
+                                caption: "Clear data";
+                                enabled: root.selectedAppIndex >= 0;
+                                clicked => { root.clear_data(root.selectedAppIndex); }
+                            }
+                            MonoButton {
+                                caption: "Force stop";
+                                enabled: root.selectedAppIndex >= 0;
+                                clicked => { root.force_stop(root.selectedAppIndex); }
+                            }
+                            MonoButton {
+                                caption: "Reinstall existing";
+                                enabled: root.selectedAppIndex >= 0;
+                                clicked => { root.reinstall_existing(root.selectedAppIndex); }
                             }
                         }
                     }
                 }
+
+                HorizontalLayout {
+                    padding-bottom: 4px;
+                    spacing: 12px;
+                    MonoButton { caption: "Select all matching"; enabled: root.appRows.length > 0; clicked => { root.select_all(); } }
+                    MonoButton { caption: "Clear selection"; clicked => { root.clear_selection(); } }
+                    Rectangle { horizontal-stretch: 1; }
+                    Text { text: root.selectedCount > 0 ? root.selectedCount + " selected" : ""; color: Theme.muted; vertical-alignment: center; overflow: elide; }
+                    MonoButton {
+                        caption: "Review selection (" + root.selectedCount + ")";
+                        enabled: root.selectedCount > 0;
+                        clicked => { root.review_selection(); }
+                    }
+                }
+            }
+
+            if root.currentView == "Install": VerticalLayout {
+                padding-left: 20px;
+                padding-right: 20px;
+                padding-top: 16px;
+                padding-bottom: 16px;
+                spacing: 16px;
+                vertical-stretch: 1;
+
+                HorizontalLayout {
+                    spacing: 8px;
+                    VerticalLayout {
+                        spacing: 8px;
+                        Text { text: "Install single APKs or split bundles from your computer."; color: Theme.muted; font-size: 13px; }
+                    }
+                    Rectangle { horizontal-stretch: 1; }
+                    MonoButton { caption: "Choose APK files"; glyph: "M3 6H10L12 8H21V19H3Z"; clicked => { root.choose_apk_files(); } }
+                }
+
+                HorizontalLayout {
+                    spacing: 8px;
+                    Text { text: "APK directory"; color: Theme.muted; font-size: 12px; }
+                            LineEdit {
+                        placeholder-text: "Folder containing APK files";
+                        text: root.apkDirectory;
+                                height: 36px;
+                                font-size: 14px;
+                        horizontal-stretch: 1;
+                        accessible-label: "APK folder to scan";
+                        edited => { root.apkDirectory = self.text; }
+                    }
+                    MonoButton { caption: "Browse"; clicked => { root.browse_apk_directory(); } }
+                    MonoButton { caption: "Scan folder"; clicked => { root.scan_apk_directory(root.apkDirectory); } }
+                }
+
+                HorizontalLayout {
+                    spacing: 16px;
+                    vertical-stretch: 1;
+                    Rectangle {
+                        horizontal-stretch: 3;
+                        background: Theme.panel;
+                        Rectangle { x: 0px; width: 1px; height: parent.height; background: Theme.border; }
+                        VerticalLayout {
+                            padding: 8px;
+                            spacing: 8px;
+                            HorizontalLayout {
+                                padding-left: 16px;
+                                padding-right: 16px;
+                                spacing: 16px;
+                                Text { text: "FILE / PACKAGE"; color: Theme.subtle; font-size: 10px; horizontal-stretch: 1; }
+                                Text { text: "VERSION"; color: Theme.subtle; font-size: 10px; width: 72px; }
+                                Text { text: "SIZE"; color: Theme.subtle; font-size: 10px; width: 56px; }
+                                Text { text: "BUNDLE"; color: Theme.subtle; font-size: 10px; width: 75px; }
+                            }
+                            if root.apkRows.length == 0: Text {
+                                text: "Choose APK files or scan a folder to get started.";
+                                color: Theme.muted;
+                                font-size: 13px;
+                                vertical-stretch: 1;
+                                horizontal-alignment: center;
+                                vertical-alignment: center;
+                            }
+                            if root.apkRows.length > 0: ListView {
+                                vertical-stretch: 1;
+                                for apk[index] in root.apkRows: Rectangle {
+                                        height: 58px;
+                                        background: Theme.surface;
+                                        border-radius: 8px;
+                                        border-width: 1px;
+                                        border-color: Theme.border;
+                                        HorizontalLayout {
+                                            padding-left: 16px;
+                                            padding-right: 16px;
+                                            spacing: 12px;
+                                            cross-axis-alignment: center;
+                                            MonoCheckBox {
+                                                label: "Select APK for installation";
+                                                checked: apk.selected;
+                                                toggled(checked) => { root.apk_selection_changed(index, checked); }
+                                            }
+                                            VerticalLayout {
+                                                horizontal-stretch: 1;
+                                                spacing: 8px;
+                                                Text { text: apk.file_name; color: Theme.foreground; font-size: 14px; overflow: elide; }
+                                                Text { text: apk.package_id; color: Theme.muted; font-size: 11px; overflow: elide; }
+                                            }
+                                            Text { text: apk.version; color: Theme.secondary; font-size: 12px; width: 72px; overflow: elide; }
+                                            Text { text: apk.size; color: Theme.secondary; font-size: 12px; width: 56px; }
+                                            Text { text: apk.split; color: Theme.secondary; font-size: 12px; width: 75px; }
+                                            MonoButton { caption: "Inspect"; min-width: 72px; clicked => { root.apk_selected(index); } }
+                                        }
+                                    }
+                                }
+                        }
+                    }
+                    Rectangle {
+                        width: 224px;
+                        background: Theme.panel;
+                        Rectangle { x: 0px; width: 1px; height: parent.height; background: Theme.border; }
+                        VerticalLayout {
+                            padding: 16px;
+                            spacing: 8px;
+                            Text { text: "APK details"; color: Theme.foreground; font-size: 17px; }
+                            Text {
+                                text: root.apkInspector;
+                                color: Theme.secondary;
+                                font-size: 13px;
+                                wrap: word-wrap;
+                                vertical-stretch: 1;
+                            }
+                            MonoButton {
+                                caption: "Install selected (" + root.selectedApkCount + ")";
+                                enabled: root.selectedApkCount > 0;
+                                clicked => { root.install_selected_apks(); }
+                            }
+                            MonoCheckBox { text: "Grant requested permissions"; checked: root.grantPermissions; toggled(checked) => { root.install_option_changed("grant_permissions", checked); } }
+                            MonoCheckBox { text: "Allow version downgrade"; checked: root.allowDowngrade; toggled(checked) => { root.install_option_changed("allow_downgrade", checked); } }
+                            MonoCheckBox { text: "Skip same or newer installed apps"; checked: root.skipIfInstalledSameOrNewer; toggled(checked) => { root.install_option_changed("skip_if_installed_same_or_newer", checked); } }
+                            Text { text: root.installStatus; color: Theme.muted; font-size: 12px; wrap: word-wrap; }
+                        }
+                    }
+                }
+            }
+
+            if root.currentView == "Console": VerticalLayout {
+                padding: 20px;
+                spacing: 16px;
+                vertical-stretch: 1;
+
+                HorizontalLayout {
+                    spacing: 8px;
+                    VerticalLayout {
+                        spacing: 8px;
+                        Text { text: "Run ADB commands and inspect device diagnostics."; color: Theme.muted; font-size: 13px; }
+                    }
+                    Rectangle { horizontal-stretch: 1; }
+                    MonoButton { caption: "Refresh diagnostics"; clicked => { root.refresh_diagnostics(); } }
+                    MonoButton { caption: "Clear output"; clicked => { root.clear_console(); } }
+                }
+
                 Rectangle {
-                    width: 300px;
+                    height: 128px;
                     background: Theme.panel;
                     border-radius: 12px;
                     border-width: 1px;
@@ -706,244 +791,231 @@ export component MainWindow inherits Window {
                     VerticalLayout {
                         padding: 16px;
                         spacing: 8px;
-                        Text { text: "APK inspector"; color: Theme.foreground; font-size: 17px; }
-                        Text {
-                            text: root.apkInspector;
-                            color: Theme.secondary;
-                            font-size: 13px;
-                            wrap: word-wrap;
-                            vertical-stretch: 1;
-                        }
-                        MonoButton {
-                            caption: "Install selected (" + root.selectedApkCount + ")";
-                            enabled: root.selectedApkCount > 0;
-                            clicked => { root.install_selected_apks(); }
-                        }
-                        MonoCheckBox { text: "Grant requested permissions"; checked: root.grantPermissions; toggled(checked) => { root.install_option_changed("grant_permissions", checked); } }
-                        MonoCheckBox { text: "Allow version downgrade"; checked: root.allowDowngrade; toggled(checked) => { root.install_option_changed("allow_downgrade", checked); } }
-                        MonoCheckBox { text: "Skip same or newer installed apps"; checked: root.skipIfInstalledSameOrNewer; toggled(checked) => { root.install_option_changed("skip_if_installed_same_or_newer", checked); } }
-                        Text { text: root.installStatus; color: Theme.muted; font-size: 12px; wrap: word-wrap; }
+                        Text { text: "Device diagnostics"; color: Theme.foreground; font-size: 15px; }
+                        Text { text: root.diagnosticsText; color: Theme.secondary; font-size: 12px; wrap: word-wrap; vertical-stretch: 1; }
                     }
                 }
-            }
-        }
 
-        if root.currentView == "Console": VerticalLayout {
-            padding: 24px;
-            spacing: 16px;
-            vertical-stretch: 1;
-
-            HorizontalLayout {
-                spacing: 8px;
-                VerticalLayout {
+                Text { text: "ADB command"; color: Theme.muted; font-size: 12px; }
+                HorizontalLayout {
                     spacing: 8px;
-                    Text { text: "Console & diagnostics"; color: Theme.foreground; font-size: 24px; }
-                    Text { text: root.currentDevice; color: Theme.muted; font-size: 13px; }
-                }
-                Rectangle { horizontal-stretch: 1; }
-                MonoButton { caption: "Refresh diagnostics"; clicked => { root.refresh_diagnostics(); } }
-                MonoButton { caption: "Clear output"; clicked => { root.clear_console(); } }
-            }
-
-            Rectangle {
-                height: 128px;
-                background: Theme.panel;
-                border-radius: 12px;
-                border-width: 1px;
-                border-color: Theme.border;
-                VerticalLayout {
-                    padding: 16px;
-                    spacing: 8px;
-                    Text { text: "Device diagnostics"; color: Theme.foreground; font-size: 15px; }
-                    Text { text: root.diagnosticsText; color: Theme.secondary; font-size: 12px; wrap: word-wrap; vertical-stretch: 1; }
-                }
-            }
-
-            Text { text: "ADB command"; color: Theme.muted; font-size: 12px; }
-            HorizontalLayout {
-                spacing: 8px;
-                LineEdit {
-                    placeholder-text: "Enter an adb shell command";
-                    text: root.consoleCommand;
-                    height: 36px;
-                    font-size: 14px;
-                    horizontal-stretch: 1;
-                    accessible-label: "ADB command to run on the selected device";
-                    edited => { root.consoleCommand = self.text; }
-                    accepted => { root.run_adb_command(root.consoleCommand); }
-                }
-                MonoButton { caption: "Run"; clicked => { root.run_adb_command(root.consoleCommand); } }
-            }
-
-            ScrollView {
-                vertical-stretch: 1;
-                content-width: self.width;
-                Rectangle {
-                    background: Theme.header;
-                    border-radius: 10px;
-                    border-width: 1px;
-                    border-color: Theme.border;
-                    Text { text: root.consoleText; color: Theme.secondary; font-size: 12px; wrap: word-wrap; }
-                }
-            }
-        }
-
-        if root.currentView == "Wireless": VerticalLayout {
-            padding: 24px;
-            spacing: 16px;
-            alignment: start;
-            vertical-stretch: 1;
-            Text { text: "Wireless ADB"; color: Theme.foreground; font-size: 24px; vertical-stretch: 0; }
-            Text { text: "Pair or connect over your local network. Pairing requires the code shown in Android Developer options."; color: Theme.muted; font-size: 13px; wrap: word-wrap; vertical-stretch: 0; }
-            Rectangle {
-                width: 600px;
-                vertical-stretch: 0;
-                background: Theme.surface;
-                border-radius: 12px;
-                border-width: 1px;
-                border-color: Theme.border;
-                VerticalLayout {
-                    padding: 16px;
-                    spacing: 8px;
-                    Text { text: "Device address"; color: Theme.secondary; font-size: 12px; }
-                    HorizontalLayout {
-                        spacing: 8px;
-                        LineEdit {
-                            placeholder-text: "192.168.1.20";
-                            text: root.wirelessHost;
-                            height: 36px;
-                            font-size: 14px;
-                            horizontal-stretch: 1;
-                            accessible-label: "Wireless device IP address";
-                            edited => { root.wirelessHost = self.text; }
-                        }
-                        Text { text: "Port"; color: Theme.secondary; font-size: 12px; vertical-alignment: center; }
-                        LineEdit {
-                            placeholder-text: "Port";
-                            text: root.wirelessPort;
-                            width: 110px;
-                            height: 36px;
-                            font-size: 14px;
-                            accessible-label: "Wireless ADB port";
-                            edited => { root.wirelessPort = self.text; }
-                        }
-                    }
-                    Text { text: "Pairing code"; color: Theme.secondary; font-size: 12px; }
                     LineEdit {
-                        placeholder-text: "Code from Android Developer options";
-                        text: root.wirelessPairingCode;
+                        placeholder-text: "Enter an adb shell command";
+                        text: root.consoleCommand;
                         height: 36px;
                         font-size: 14px;
-                        accessible-label: "Wireless ADB pairing code";
-                        edited => { root.wirelessPairingCode = self.text; }
+                        horizontal-stretch: 1;
+                        accessible-label: "ADB command to run on the selected device";
+                        edited => { root.consoleCommand = self.text; }
+                        accepted => { root.run_adb_command(root.consoleCommand); }
                     }
-                    HorizontalLayout {
-                        spacing: 8px;
-                        MonoButton {
-                            caption: "Pair device";
-                            clicked => { root.pair_wireless_adb(root.wirelessHost, root.wirelessPort, root.wirelessPairingCode); }
-                        }
-                        MonoButton {
-                            caption: "Connect";
-                            clicked => { root.connect_wireless_adb(root.wirelessHost + ":" + root.wirelessPort); }
-                        }
-                        MonoButton { caption: "Disconnect"; clicked => { root.disconnect_wireless_adb(); } }
+                    MonoButton { caption: "Run"; glyph: "M7 4L20 12L7 20Z"; clicked => { root.run_adb_command(root.consoleCommand); } }
+                }
+
+                ScrollView {
+                    vertical-stretch: 1;
+                    content-width: self.width;
+                    Rectangle {
+                        background: Theme.header;
+                        border-radius: 10px;
+                        border-width: 1px;
+                        border-color: Theme.border;
+                        Text { text: root.consoleText; color: Theme.secondary; font-size: 12px; wrap: word-wrap; }
                     }
-                    Text { text: root.wirelessStatus; color: Theme.secondary; font-size: 13px; wrap: word-wrap; }
                 }
             }
-            Rectangle { vertical-stretch: 1; }
-        }
 
-        if root.currentView == "Settings": ScrollView {
-            vertical-stretch: 1;
-            VerticalLayout {
-                padding: 24px;
+            if root.currentView == "Wireless": VerticalLayout {
+                padding: 20px;
                 spacing: 16px;
-                Text { text: "Settings"; color: Theme.foreground; font-size: 24px; }
+                alignment: start;
+                vertical-stretch: 1;
+                Text { text: "Pair or connect over your local network. Pairing requires the code shown in Android Developer options."; color: Theme.muted; font-size: 13px; wrap: word-wrap; vertical-stretch: 0; }
                 Rectangle {
+                    width: 600px;
+                    vertical-stretch: 0;
                     background: Theme.surface;
-                    border-color: Theme.border;
-                    border-width: 1px;
                     border-radius: 12px;
+                    border-width: 1px;
+                    border-color: Theme.border;
                     VerticalLayout {
                         padding: 16px;
-                        spacing: 16px;
-                        Text { text: "Appearance"; color: Theme.foreground; font-size: 17px; }
-                        ComboBox {
-                            model: ["AMOLED", "Light"];
-                            current-value: root.theme;
-                            height: 36px;
-                            selected(value) => { root.theme_changed(value); }
+                        spacing: 8px;
+                        Text { text: "Device address"; color: Theme.secondary; font-size: 12px; }
+                        HorizontalLayout {
+                            spacing: 8px;
+                            LineEdit {
+                                placeholder-text: "192.168.1.20";
+                                text: root.wirelessHost;
+                                height: 36px;
+                                font-size: 14px;
+                                horizontal-stretch: 1;
+                                accessible-label: "Wireless device IP address";
+                                edited => { root.wirelessHost = self.text; }
+                            }
+                            Text { text: "Port"; color: Theme.secondary; font-size: 12px; vertical-alignment: center; }
+                            LineEdit {
+                                placeholder-text: "Port";
+                                text: root.wirelessPort;
+                                width: 72px;
+                                height: 36px;
+                                font-size: 14px;
+                                accessible-label: "Wireless ADB port";
+                                edited => { root.wirelessPort = self.text; }
+                            }
                         }
+                        Text { text: "Pairing code"; color: Theme.secondary; font-size: 12px; }
+                        LineEdit {
+                            placeholder-text: "Code from Android Developer options";
+                            text: root.wirelessPairingCode;
+                            height: 36px;
+                            font-size: 14px;
+                            accessible-label: "Wireless ADB pairing code";
+                            edited => { root.wirelessPairingCode = self.text; }
+                        }
+                        HorizontalLayout {
+                            spacing: 8px;
+                            MonoButton {
+                                caption: "Pair device";
+                                clicked => { root.pair_wireless_adb(root.wirelessHost, root.wirelessPort, root.wirelessPairingCode); }
+                            }
+                            MonoButton {
+                                caption: "Connect";
+                                clicked => { root.connect_wireless_adb(root.wirelessHost + ":" + root.wirelessPort); }
+                            }
+                            MonoButton { caption: "Disconnect"; clicked => { root.disconnect_wireless_adb(); } }
+                        }
+                        Text { text: root.wirelessStatus; color: Theme.secondary; font-size: 13px; wrap: word-wrap; }
                     }
                 }
-                Rectangle {
-                    background: Theme.surface;
-                    border-color: Theme.border;
-                    border-width: 1px;
-                    border-radius: 12px;
-                    VerticalLayout {
-                        padding: 16px;
-                        spacing: 12px;
-                        Text { text: "Package actions"; color: Theme.foreground; font-size: 17px; }
-                        HorizontalLayout {
+                Rectangle { vertical-stretch: 1; }
+            }
+
+            if root.currentView == "Settings": ScrollView {
+                vertical-stretch: 1;
+                VerticalLayout {
+                    padding: 20px;
+                    spacing: 16px;
+                    Rectangle {
+                        background: Theme.surface;
+                        border-color: Theme.border;
+                        border-width: 1px;
+                        border-radius: 12px;
+                        VerticalLayout {
+                            padding: 16px;
+                            spacing: 16px;
+                            Text { text: "Appearance"; color: Theme.foreground; font-size: 17px; }
+                            ComboBox {
+                                width: 192px;
+                                model: ["AMOLED", "Light"];
+                                current-value: root.theme;
+                                height: 36px;
+                                selected(value) => { root.theme_changed(value); }
+                            }
+                        }
+                    }
+                    Rectangle {
+                        background: Theme.surface;
+                        border-color: Theme.border;
+                        border-width: 1px;
+                        border-radius: 12px;
+                        VerticalLayout {
+                            padding: 16px;
                             spacing: 12px;
-                            VerticalLayout {
-                                spacing: 6px;
-                                Text { text: "Android user"; color: Theme.muted; font-size: 12px; }
-                                ComboBox {
-                                    model: root.users;
-                                    current-index: root.selectedUserIndex;
-                                    height: 36px;
-                                    selected(value) => { root.user_selected(value); }
+                            Text { text: "Package actions"; color: Theme.foreground; font-size: 17px; }
+                            HorizontalLayout {
+                                spacing: 12px;
+                                VerticalLayout {
+                                    spacing: 6px;
+                                    Text { text: "Android user"; color: Theme.muted; font-size: 12px; }
+                                    if root.users.length == 0 || root.currentDevice == "No devices/emulators found": Text {
+                                        text: "Connect a device to select a user.";
+                                        color: Theme.muted;
+                                        font-size: 13px;
+                                    }
+                                    if root.users.length > 0 && root.currentDevice != "No devices/emulators found": ComboBox {
+                                        model: root.users;
+                                        current-index: root.selectedUserIndex;
+                                        height: 36px;
+                                        selected(value) => { root.user_selected(value); }
+                                    }
+                                }
+                                Rectangle { horizontal-stretch: 1; }
+                            }
+                            MonoCheckBox { text: "Allow unsafe package actions"; checked: root.expertMode; toggled(checked) => { root.expert_mode_changed(checked); } }
+                            MonoCheckBox { text: "Disable instead of uninstall"; checked: root.disableMode; toggled(checked) => { root.disable_mode_changed(checked); } }
+                            MonoCheckBox { text: "Apply actions across users"; checked: root.multiUserMode; toggled(checked) => { root.multi_user_mode_changed(checked); } }
+                        }
+                    }
+                    Rectangle {
+                        background: Theme.surface;
+                        border-color: Theme.border;
+                        border-width: 1px;
+                        border-radius: 12px;
+                        VerticalLayout {
+                            padding: 16px;
+                            spacing: 8px;
+                            Text { text: "Backup and export"; color: Theme.foreground; font-size: 17px; }
+                            HorizontalLayout {
+                                spacing: 12px;
+                                cross-axis-alignment: center;
+                                Text {
+                                    text: "Installed apps, package IDs and versions";
+                                    color: Theme.secondary;
+                                    font-size: 13px;
+                                    horizontal-stretch: 1;
+                                }
+                                MonoButton {
+                                    caption: "Export CSV";
+                                    glyph: "M4 15V19Q4 21 6 21H18Q20 21 20 19V15M12 3V15M7 10L12 15L17 10";
+                                    enabled: root.currentDeviceIndex >= 0 && root.currentDevice != "No devices/emulators found";
+                                    clicked => { root.export_installed_list(); }
                                 }
                             }
-                            Rectangle { horizontal-stretch: 1; }
-                        }
-                        MonoCheckBox { text: "Allow unsafe package actions"; checked: root.expertMode; toggled(checked) => { root.expert_mode_changed(checked); } }
-                        MonoCheckBox { text: "Disable instead of uninstall"; checked: root.disableMode; toggled(checked) => { root.disable_mode_changed(checked); } }
-                        MonoCheckBox { text: "Apply actions across users"; checked: root.multiUserMode; toggled(checked) => { root.multi_user_mode_changed(checked); } }
-                    }
-                }
-                Rectangle {
-                    background: Theme.surface;
-                    border-color: Theme.border;
-                    border-width: 1px;
-                    border-radius: 12px;
-                    VerticalLayout {
-                        padding: 16px;
-                        spacing: 8px;
-                        Text { text: "App APK backup and restore"; color: Theme.foreground; font-size: 17px; }
-                        Text { text: "Select apps in the Apps list to export their APKs. App list export creates a CSV with app names, package IDs, and versions."; color: Theme.muted; font-size: 13px; wrap: word-wrap; }
-                        Text { text: "Selected for export: " + root.backupSelectedCount; color: Theme.secondary; font-size: 13px; }
-                        Text { text: "Destination: " + root.backupDestination; color: Theme.muted; font-size: 12px; overflow: elide; }
-                        HorizontalLayout {
-                            spacing: 8px;
-                            MonoButton { caption: "Choose export folder"; clicked => { root.choose_app_backup_folder(); } }
-                            MonoButton { caption: "Export selected APKs (" + root.backupSelectedCount + ")"; enabled: root.backupSelectedCount > 0; clicked => { root.backup_apps(); } }
-                            MonoButton { caption: "Restore latest export"; clicked => { root.restore_apps(); } }
-                            MonoButton { caption: "Open backup folder"; clicked => { root.open_backup_folder(); } }
-                        }
-                        Text { text: "Exports base and split APKs using readable app, version, and package filenames. APKs only; private app data is not included."; color: Theme.muted; font-size: 12px; wrap: word-wrap; }
-                        HorizontalLayout {
-                            spacing: 8px;
-                        MonoButton { caption: "Back up device state"; clicked => { root.backup_state(); } }
-                        MonoButton { caption: "Restore device state"; clicked => { root.restore_state(); } }
+                            Rectangle { height: 1px; background: Theme.border; }
+                            Text { text: "Selected for export: " + root.backupSelectedCount; color: Theme.secondary; font-size: 13px; }
+                            Text { text: "Destination: " + root.backupDestination; color: Theme.muted; font-size: 12px; overflow: elide; }
+                            HorizontalLayout {
+                                spacing: 8px;
+                                MonoButton { caption: "Choose export folder"; clicked => { root.choose_app_backup_folder(); } }
+                                MonoButton { caption: "Export selected APKs (" + root.backupSelectedCount + ")"; enabled: root.backupSelectedCount > 0; clicked => { root.backup_apps(); } }
+                                MonoButton { caption: "Restore latest export"; clicked => { root.restore_apps(); } }
+                                MonoButton { caption: "Open backup folder"; clicked => { root.open_backup_folder(); } }
+                            }
+                            Text { text: "Exports base and split APKs using readable app, version, and package filenames. APKs only; private app data is not included."; color: Theme.muted; font-size: 12px; wrap: word-wrap; }
+                            HorizontalLayout {
+                                spacing: 8px;
+                            MonoButton { caption: "Back up device state"; clicked => { root.backup_state(); } }
+                            MonoButton { caption: "Restore device state"; clicked => { root.restore_state(); } }
+                            }
                         }
                     }
                 }
             }
-        }
 
-        if root.currentView == "About": VerticalLayout {
-            padding: 24px;
-            spacing: 16px;
-            alignment: start;
-            vertical-stretch: 1;
-            Text { text: "Manage Android packages with a local ADB connection."; color: Theme.muted; font-size: 14px; vertical-stretch: 0; }
-            Text { text: root.status; color: Theme.muted; font-size: 13px; vertical-stretch: 0; }
-            Rectangle { vertical-stretch: 1; }
+            if root.currentView == "About": VerticalLayout {
+                padding: 20px;
+                spacing: 16px;
+                alignment: start;
+                vertical-stretch: 1;
+                Text { text: "Manage Android packages with a local ADB connection."; color: Theme.muted; font-size: 14px; vertical-stretch: 0; }
+                Text { text: "Version 0.6.0  ·  Based on the original project by 0x192"; color: Theme.secondary; font-size: 13px; vertical-stretch: 0; }
+                Rectangle { vertical-stretch: 1; }
+            }
+                Rectangle { height: 1px; background: Theme.border; }
+            Rectangle {
+                height: 26px;
+                background: Theme.header;
+                Text {
+                    x: 20px;
+                    width: parent.width - 40px;
+                    text: root.status;
+                    color: Theme.muted;
+                    font-size: 12px;
+                    vertical-alignment: center;
+                    overflow: elide;
+                }
+            }
         }
     }
 
@@ -963,7 +1035,7 @@ export component MainWindow inherits Window {
             border-color: Theme.border-strong;
             TouchArea {}
             VerticalLayout {
-                padding: 24px;
+                padding: 20px;
                 spacing: 12px;
                 Text { text: "Review selected packages"; color: Theme.foreground; font-size: 20px; }
                 ListView {
